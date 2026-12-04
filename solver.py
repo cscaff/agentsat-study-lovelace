@@ -22,7 +22,7 @@ from amaranth.lib.memory import Memory
 
 
 # Build parameters (tools/model.py must be run with matching values).
-VB = 11          # variable index bits: max_vars = 2**VB - 1
+VB = 10          # variable index bits: max_vars = 2**VB - 1
 AW = 14          # arena word-address bits: 2**AW words of 36 bits
 SW = 18          # VMTF stamp bits
 LUBY_UNIT = 512
