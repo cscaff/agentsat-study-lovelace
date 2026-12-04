@@ -1,0 +1,451 @@
+"""Golden model of the hardware CDCL solver in solver.py.
+
+It mirrors the hardware algorithm and data layout exactly (same arena layout,
+watch-list order, VMTF order, restarts, reduce), so conflict counts can be
+compared with the Amaranth simulation.  It also estimates hardware cycles.
+
+Data layout (arena of 18-bit words):
+  Addresses here are halfwords; hardware words are 36 bits = 2 halfwords
+  (lane 0 = even halfword).  Clause bases are even.
+  original clause at base a: [a]=next0 [a+1]=next1 [a+2..]=lits, last lit has END,
+  padded to an even length.
+  learned clause: [a-2]=lbd [a-1]=used flag, then the same layout
+  watch pointer = a | slot (halfword of the next field); 0 = null.
+  literal = 2*var + neg (var 1..nvars).
+
+Usage: python tools/model.py file.cnf [max_conflicts]
+"""
+import sys
+
+END = 1 << 16
+LITMASK = 0xFFFF
+USED = 1 << 6
+BASE = 2
+
+
+class Model:
+    def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
+                 luby_unit=128, reduce_first=2000, reduce_inc=300,
+                 keep_lbd=2):
+        self.n = n = nvars
+        self.A = arena_size
+        self.SMAX = (1 << stamp_bits) - 1
+        self.luby_unit = luby_unit
+        self.reduce_inc = reduce_inc
+        self.keep_lbd = keep_lbd
+        self.arena = [0] * arena_size
+        self.heads = [0] * (2 * n + 2)
+        self.val = [0] * (n + 1)      # 0 unassigned, 1 assigned
+        self.value = [0] * (n + 1)    # assigned polarity: 1 = true (lit 2v)
+        self.phase = [0] * (n + 1)    # saved phase (1 = true)
+        self.level = [0] * (n + 1)
+        self.reason = [0] * (n + 1)
+        self.seen = [0] * (n + 1)
+        self.levstamp = [0] * (n + 1)
+        self.trail = []
+        self.qhead = 0
+        self.dl = 0
+        self.unsat = False
+        self.reject = False
+        self.cyc = 0
+        self.conflicts = 0
+        self.decisions = 0
+        self.props = 0
+        self.restarts = 0
+        self.reduces = 0
+        self.free = BASE
+        self.emerg = 0
+        for c in clauses:
+            self.load_clause(c)
+        self.lstart = self.free
+        if (self.A >> 1) - (self.free >> 1) < (n >> 1) + 64:
+            self.reject = True
+        # VMTF queue 1..n, last = n (searched first)
+        self.prev = [0] + [i - 1 for i in range(1, n + 1)]
+        self.next = [0] + [i + 1 if i < n else 0 for i in range(1, n + 1)]
+        self.stamp = list(range(n + 1))
+        self.first = 1 if n else 0
+        self.last = n
+        self.stampctr = n
+        self.search = n
+        self.search_stamp = n
+        self.cyc += n + 4
+        # restarts
+        self.lu, self.lv = 1, 1
+        self.restart_limit = luby_unit
+        self.since_restart = 0
+        self.next_reduce = reduce_first
+        self.reduce_interval = reduce_first
+
+    # ---- helpers
+    def litval(self, l):
+        """1 true, -1 false, 0 unassigned"""
+        v = l >> 1
+        if not self.val[v]:
+            return 0
+        return 1 if self.value[v] != (l & 1) else -1
+
+    def assign(self, l, lvl, reason):
+        v = l >> 1
+        self.val[v] = 1
+        self.value[v] = 1 - (l & 1)
+        self.level[v] = lvl
+        self.reason[v] = reason
+        self.trail.append(l)
+
+    def load_clause(self, c):
+        lits = [2 * abs(x) + (x < 0) for x in c]
+        if len(lits) == 0:
+            self.unsat = True
+            return
+        if len(lits) == 1:
+            l = lits[0]
+            lv = self.litval(l)
+            if lv == 0:
+                self.assign(l, 0, 0)
+            elif lv < 0:
+                self.unsat = True
+            return
+        a = self.free
+        if a + 2 + len(lits) > self.A:
+            self.reject = True
+            return
+        for i, l in enumerate(lits):
+            self.arena[a + 2 + i] = l
+        self.arena[a + 1 + len(lits)] |= END
+        self.link(a, lits[0], lits[1])
+        self.free = (a + 3 + len(lits)) & ~1
+
+    def link(self, a, l0, l1):
+        self.arena[a] = self.heads[l0]
+        self.heads[l0] = a << 1
+        self.arena[a + 1] = self.heads[l1]
+        self.heads[l1] = (a << 1) | 1
+
+    # ---- BCP
+    def propagate(self):
+        arena, heads = self.arena, self.heads
+        val, value = self.val, self.value
+        while self.qhead < len(self.trail):
+            p = self.trail[self.qhead]
+            fl = p ^ 1
+            self.cyc += 3
+            prev = 0
+            cur = heads[fl]
+            while cur:
+                a = cur >> 1
+                w = cur & 1
+                nxt = arena[a + w]
+                ow = arena[a + 3 - w]
+                other = ow & LITMASK
+                ov = other >> 1
+                vo = 0 if not val[ov] else (1 if value[ov] != (other & 1) else -1)
+                self.cyc += 4
+                if vo == 1:
+                    prev = cur
+                    cur = nxt
+                    continue
+                found = 0
+                k = 2
+                if not (arena[a + 3] & END):
+                    while True:
+                        wk = arena[a + 2 + k]
+                        l = wk & LITMASK
+                        lv = l >> 1
+                        self.cyc += 2
+                        if not val[lv] or value[lv] != (l & 1):
+                            found = k
+                            break
+                        if wk & END:
+                            break
+                        k += 1
+                if found:
+                    arena[a + 2 + w] = l
+                    arena[a + 2 + k] = fl | (wk & END)
+                    if prev == 0:
+                        heads[fl] = nxt
+                    else:
+                        arena[(prev >> 1) + (prev & 1)] = nxt
+                    arena[a + w] = heads[l]
+                    heads[l] = cur
+                    self.cyc += 3
+                    cur = nxt
+                elif vo == -1:
+                    return a
+                else:
+                    self.assign(other, self.dl, a)
+                    self.props += 1
+                    self.cyc += 1
+                    prev = cur
+                    cur = nxt
+            self.qhead += 1
+        return 0
+
+    # ---- VMTF
+    def bump(self, v):
+        self.cyc += 5
+        if v == self.last:
+            return
+        p, nx = self.prev[v], self.next[v]
+        if p:
+            self.next[p] = nx
+        else:
+            self.first = nx
+        self.prev[nx] = p  # nx != 0 since v != last
+        self.prev[v] = self.last
+        self.next[v] = 0
+        self.next[self.last] = v
+        self.last = v
+        self.stampctr += 1
+        self.stamp[v] = self.stampctr
+        if self.stampctr == self.SMAX:
+            self.renumber()
+
+    def renumber(self):
+        i = 0
+        v = self.first
+        while v:
+            i += 1
+            self.stamp[v] = i
+            if v == self.search:
+                self.search_stamp = i
+            v = self.next[v]
+            self.cyc += 2
+        self.stampctr = i
+
+    def backtrack(self, lvl):
+        t = self.trail
+        while t:
+            l = t[-1]
+            v = l >> 1
+            if self.level[v] <= lvl:
+                break
+            t.pop()
+            self.val[v] = 0
+            self.phase[v] = 1 - (l & 1)
+            if self.stamp[v] > self.search_stamp:
+                self.search = v
+                self.search_stamp = self.stamp[v]
+            self.cyc += 2
+        self.qhead = len(t)
+        self.dl = lvl
+        self.cyc += 3
+
+    # ---- conflict analysis
+    def analyze(self, confl):
+        arena = self.arena
+        an = self.free + 2         # base of new learned clause (header before)
+        lp = an + 2                # literal 0 position
+        nlearn = 1
+        maxlvl = 0
+        maxpos = 1
+        lbd = 1
+        stampid = self.conflicts & 0xFFFF
+        pathC = 0
+        idx = len(self.trail) - 1
+        pv = 0
+        c = confl
+        analyzed = []
+        seen, level = self.seen, self.level
+        while True:
+            if c >= self.lstart:
+                arena[c - 1] = 1
+            k = c + 2
+            self.cyc += 2
+            while True:
+                w = arena[k]
+                q = w & LITMASK
+                v = q >> 1
+                self.cyc += 2
+                if v != pv and not seen[v] and level[v] > 0:
+                    seen[v] = 1
+                    analyzed.append(v)
+                    lv = level[v]
+                    if lv == self.dl:
+                        pathC += 1
+                    else:
+                        arena[lp + nlearn] = q
+                        if lv > maxlvl:
+                            maxlvl = lv
+                            maxpos = nlearn
+                        if self.levstamp[lv] != stampid:
+                            self.levstamp[lv] = stampid
+                            lbd += 1
+                        nlearn += 1
+                if w & END:
+                    break
+                k += 1
+            while True:
+                p = self.trail[idx]
+                idx -= 1
+                self.cyc += 2
+                if seen[p >> 1]:
+                    break
+            pv = p >> 1
+            pathC -= 1
+            if pathC == 0:
+                break
+            c = self.reason[pv]
+        uip = p ^ 1
+        for v in analyzed:
+            seen[v] = 0
+            self.bump(v)
+        lbd = min(lbd, 63)
+        if nlearn == 1:
+            self.backtrack(0)
+            self.assign(uip, 0, 0)
+            self.cyc += 2
+            return
+        first = arena[lp + 1]
+        mlit = arena[lp + maxpos]
+        arena[lp] = uip
+        arena[lp + 1] = mlit
+        arena[lp + maxpos] = first
+        arena[lp + nlearn - 1] |= END
+        arena[an - 2] = lbd
+        arena[an - 1] = 1
+        self.link(an, uip, mlit)
+        self.free = (lp + nlearn + 1) & ~1
+        self.cyc += 8
+        self.backtrack(maxlvl)
+        self.assign(uip, maxlvl, an)
+
+    # ---- reduce (at level 0)
+    def reduce(self, level=0):
+        # level 0: keep used or low-LBD; 1: keep low-LBD; 2: drop all learned
+        self.reduces += 1
+        arena = self.arena
+        self.heads = [0] * len(self.heads)
+        self.cyc += len(self.heads)
+        s = BASE
+        while s < self.lstart:
+            self.link(s, arena[s + 2] & LITMASK, arena[s + 3] & LITMASK)
+            k = s + 3
+            while not (arena[k] & END):
+                k += 1
+            self.cyc += (k - s) // 2 + 6
+            s = (k + 2) & ~1
+        d = s
+        while s < self.free:
+            lbd = arena[s]
+            used = arena[s + 1]
+            k = s + 5
+            while not (arena[k] & END):
+                k += 1
+            ln = (k - s + 2) & ~1
+            keep = (level == 0 and used) or (level < 2 and lbd <= self.keep_lbd)
+            self.cyc += ln + 2
+            if keep:
+                if d != s:
+                    for i in range(ln):
+                        arena[d + i] = arena[s + i]
+                    self.cyc += ln
+                arena[d + 1] = 0
+                self.link(d + 2, arena[d + 4] & LITMASK, arena[d + 5] & LITMASK)
+                self.cyc += 4
+                d += ln
+            s += ln
+        self.free = d
+        self.qhead = 0
+
+    # ---- main loop
+    def solve(self, max_conflicts=10**9):
+        if self.reject:
+            return 'REJECT'
+        if self.unsat:
+            return 'UNSAT'
+        while True:
+            confl = self.propagate()
+            if confl:
+                self.cyc += 4
+                if self.dl == 0:
+                    return 'UNSAT'
+                self.conflicts += 1
+                self.since_restart += 1
+                if self.conflicts >= max_conflicts:
+                    return 'UNKNOWN'
+                if (self.A >> 1) - (self.free >> 1) < (self.n >> 1) + 8:
+                    self.backtrack(0)
+                    self.emerg = min(self.emerg + 1, 2)
+                    self.reduce(self.emerg)
+                    continue
+                self.emerg = 0
+                self.analyze(confl)
+                continue
+            # decide
+            if self.since_restart >= self.restart_limit:
+                self.since_restart = 0
+                self.restarts += 1
+                u, v = self.lu, self.lv
+                if (u & -u) == v:
+                    u, v = u + 1, 1
+                else:
+                    v = 2 * v
+                self.lu, self.lv = u, v
+                self.restart_limit = v * self.luby_unit
+                self.backtrack(0)
+                if self.conflicts >= self.next_reduce:
+                    self.reduce_interval += self.reduce_inc
+                    self.next_reduce = self.conflicts + self.reduce_interval
+                    self.reduce()
+                continue
+            v = self.search
+            while v and self.val[v]:
+                v = self.prev[v]
+                self.cyc += 2
+            self.cyc += 3
+            if not v:
+                return 'SAT'
+            self.search = v
+            self.search_stamp = self.stamp[v]
+            self.dl += 1
+            self.decisions += 1
+            self.assign(2 * v + (1 - self.phase[v]), self.dl, 0)
+
+    def model(self):
+        return [v if self.value[v] else -v for v in range(1, self.n + 1)]
+
+
+def read_cnf(path):
+    nv = 0
+    clauses = []
+    cur = []
+    with open(path) as f:
+        for line in f:
+            if line.startswith('c') or line.startswith('%'):
+                continue
+            if line.startswith('p'):
+                nv = int(line.split()[2])
+                continue
+            for t in line.split():
+                x = int(t)
+                if x == 0:
+                    clauses.append(cur)
+                    cur = []
+                else:
+                    cur.append(x)
+    return nv, clauses
+
+
+def check(clauses, model):
+    s = set(model)
+    return all(any(l in s for l in c) for c in clauses)
+
+
+if __name__ == '__main__':
+    import time
+    path = sys.argv[1]
+    cap = int(sys.argv[2]) if len(sys.argv) > 2 else 10**9
+    kw = {}
+    for a in sys.argv[3:]:
+        k, v = a.split('=')
+        kw[k] = int(v)
+    nv, cl = read_cnf(path)
+    t = time.time()
+    m = Model(nv, cl, **kw)
+    r = m.solve(cap)
+    if r == 'SAT':
+        assert check(cl, m.model()), 'BAD MODEL'
+    name = path.split('/')[-1].replace('.cnf', '')
+    print(f"{name},{r},{m.conflicts},{m.decisions},{m.cyc},{m.cyc // max(1, m.conflicts)},"
+          f"{m.restarts},{m.reduces},{time.time() - t:.1f}", flush=True)

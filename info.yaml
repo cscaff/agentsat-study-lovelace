@@ -4,9 +4,9 @@ yaml_version: 1
 project:
   title: "Team Lovelace solver"
   author: "Team Lovelace"
-  description: "One line about the solver."
+  description: "Sequential CDCL: 2WL watch lists threaded through a BRAM clause arena, 1UIP, VMTF, Luby restarts, LBD-based clause reduction."
   language: amaranth          # amaranth | verilog
-  clock_hz: 50000000          # your design clock, in Hz
+  clock_hz: 90000000          # design clock (local pnr Fmax ~99 MHz)
   # include_dirs: []          # Verilog only: relative include directories
 
   disclosure:
