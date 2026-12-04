@@ -25,11 +25,12 @@ from amaranth.lib.memory import Memory
 VB = 11          # variable index bits: max_vars = 2**VB - 1
 AW = 14          # arena word-address bits: 2**AW words of 36 bits
 SW = 18          # VMTF stamp bits
-LUBY_UNIT = 128
+LUBY_UNIT = 512
 REDUCE_FIRST = 2000
 REDUCE_INC = 300
 KEEP_LBD = 2
 EMA = True       # glucose-style EMA restarts (else Luby)
+MODE = 5000      # alternate focused (EMA) / stable (Luby) phases; first switch after MODE conflicts
 SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
 STATES = """CLEAR LOAD LUNIT1 LEND LDONE LK0 LK1 LK2 LK3 START0 VINIT
@@ -48,8 +49,10 @@ class Solver(Elaboratable):
     max_lits = 2 ** (AW + 1) - 4
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
-                 reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP):
+                 reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP,
+                 mode=MODE):
         self.ema = ema
+        self.mode = mode
         self.sort_cap = sort_cap
         self.vb, self.aw, self.sw = vb, aw, sw
         self.luby_unit, self.reduce_first, self.reduce_inc = luby_unit, reduce_first, reduce_inc
@@ -199,6 +202,9 @@ class Solver(Elaboratable):
         r_l1 = Signal(LW)
         r_e1 = Signal()
         r_lbd = Signal(6)
+        stable = Signal()
+        mode_len = Signal(32)
+        next_switch = Signal(32)
         mr = Signal(AW)
         ema_fast = Signal(signed(26))
         ema_slow = Signal(signed(26))
@@ -422,7 +428,8 @@ class Solver(Elaboratable):
                 m.d.sync += [
                     lstart.eq(free), vi_i.eq(1),
                     n.eq(self.nvars[:VB]),
-                    conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0), lu.eq(1), lv.eq(1),
+                    conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0),
+                    stable.eq(0), mode_len.eq(self.mode), next_switch.eq(self.mode), lu.eq(1), lv.eq(1),
                     rlimit.eq(self.luby_unit), next_reduce.eq(self.reduce_first),
                     red_int.eq(self.reduce_first),
                 ]
@@ -539,11 +546,21 @@ class Solver(Elaboratable):
             with m.Case(S["D0"]):
                 m.d.comb += [vr.addr.eq(search), pr.addr.eq(search), str_.addr.eq(search)]
                 m.d.sync += dv.eq(search)
-                if self.ema:
-                    do_restart = (since >= 50) & (ema_fast > ema_slow + (ema_slow >> 2))
+                ema_r = (since >= 50) & (ema_fast > ema_slow + (ema_slow >> 2))
+                luby_r = since >= rlimit
+                if self.mode:
+                    do_restart = Mux(stable, luby_r, ema_r)
+                    switch = conflicts >= next_switch
                 else:
-                    do_restart = since >= rlimit
-                with m.If(do_restart):
+                    do_restart = ema_r if self.ema else luby_r
+                    switch = C(0, 1)
+                with m.If(switch):
+                    m.d.sync += [stable.eq(~stable), mode_len.eq(mode_len << 1),
+                                 next_switch.eq(conflicts + (mode_len << 1)), since.eq(0)]
+                    with m.If(~stable):
+                        m.d.sync += [lu.eq(1), lv.eq(1), rlimit.eq(self.luby_unit)]
+                    go("D0")
+                with m.Elif(do_restart):
                     go("RS0")
                 with m.Elif(search == 0):
                     m.d.sync += res.eq(1)

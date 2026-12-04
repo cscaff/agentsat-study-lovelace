@@ -26,7 +26,10 @@ BASE = 2
 class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
-                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256):
+                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000):
+        # mode > 0: alternate focused (EMA restarts) / stable (Luby restarts) phases,
+        # first switch after `mode` conflicts, phase lengths doubling.
+        self.mode, self.stable, self.mode_len, self.next_switch = mode, 0, mode, mode
         self.minimize, self.ema, self.sortbump, self.sort_cap = minimize, ema, sortbump, sort_cap
         self.ema_fast = self.ema_slow = 0
         self.n = n = nvars
@@ -414,8 +417,18 @@ class Model:
                 self.ema_slow += ((self.last_lbd << 16) - self.ema_slow) >> 12
                 continue
             # decide
+            if self.mode and self.conflicts >= self.next_switch:
+                self.stable ^= 1
+                self.mode_len *= 2
+                self.next_switch = self.conflicts + self.mode_len
+                if self.stable:
+                    self.lu, self.lv, self.restart_limit = 1, 1, self.luby_unit
+                self.since_restart = 0
+                self.cyc += 1
+                continue
+            use_ema = (not self.stable) if self.mode else self.ema
             if (self.since_restart >= 50 and self.ema_fast > self.ema_slow + (self.ema_slow >> 2)
-                    if self.ema else self.since_restart >= self.restart_limit):
+                    if use_ema else self.since_restart >= self.restart_limit):
                 self.since_restart = 0
                 self.restarts += 1
                 u, v = self.lu, self.lv

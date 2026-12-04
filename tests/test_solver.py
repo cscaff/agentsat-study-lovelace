@@ -7,7 +7,7 @@ from simutil import run, solve, model_for
 from model import check
 from pysat.solvers import Solver as PS
 
-KW = dict(vb=6, aw=10, reduce_first=20, reduce_inc=5, luby_unit=8, sw=9)
+KW = dict(vb=6, aw=10, reduce_first=20, reduce_inc=5, luby_unit=8, sw=9, mode=7)
 
 
 def rand_cnf(rng, n, ratio=4.3):
