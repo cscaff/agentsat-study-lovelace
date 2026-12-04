@@ -31,28 +31,35 @@ CDCL solver, sequential FSM in Amaranth, clause DB in block RAM:
 2. Synth/PnR locally, pick clock, submit submission-1 ASAP.
 3. Improve heuristics / capacity / fmax.
 
-## Hardware solver (hw teammate) — status 2026-12-04
-Files: solver.py (whole design, params at top: VB var bits, AW arena word bits, LUBY_UNIT,
-REDUCE_FIRST/INC, KEEP_LBD), tools/model.py (golden model, exact same algorithm => same
-conflict counts as HW), tools/cmodel.c (C port of model.py, ~100x faster, same counts;
-no gcc on host: build with docker:
-`docker run --rm -v $PWD/tools:/src -v /tmp:/out ghcr.io/manhattanreasoning/mrg-sandbox@sha256:63d9... gcc -O2 -static -o /out/cmodel /src/cmodel.c`),
-tools/cbatch.sh (all instances, cycle cap MAXCYC default 18e9 = 200 s @ 90 MHz).
-Tests: `pytest tests/` (fast, small build params: HW vs pysat vs golden-model conflict counts,
-abort mid-solve + cycle-exact re-solve); `python tests/fuzz_hw.py SEED N key=val` bigger fuzz.
-Sim note: tests/simutil.solver_cls(vb=..,aw=..) builds small variants.
+## Hardware solver (hw teammate) — status 2026-12-04 evening
+Files: solver.py (whole design; params at top: VB var bits, AW arena word bits, EMA, SORT_CAP,
+REDUCE_FIRST/INC, KEEP_LBD), tools/model.py (golden model: same algorithm => identical conflict
+counts to HW sim), tools/cmodel.c (C port, ~100x faster, identical counts; also cycle estimate
+calibrated vs sim within ~5%; env toggles MINIMIZE/EMA/SORTBUMP (now default in HW: all 1),
+TARGET/PHASE experiments). No gcc on host: build with the mrg docker image:
+`docker run --rm -v $PWD/tools:/src -v /tmp:/out ghcr.io/manhattanreasoning/mrg-sandbox@sha256:63d944155353a114e736cc6f73c03c4a6bdce96e38a29a24d24398729aa51fcd gcc -O2 -static -o /out/cmodel /src/cmodel.c`
+Run: `MINIMIZE=1 EMA=1 SORTBUMP=1 MAXCYC=14000000000 /tmp/cmodel f.cnf 100000000 32768 18 512`
+(args: cap, arena halfwords=2*2^AW, stamp bits, luby unit(unused with EMA)).
+Tests: `pytest tests/` (~1 min; HW sim through Entry shell vs pysat + golden-model conflict counts,
+abort mid-solve then identical cycle count). `python tests/fuzz_hw.py SEED N aw=9 sort_cap=16 ...`
+for bigger fuzz (all passing). tools/core_pnr.sh = out-of-context pnr: its BRAM timing is WRONG
+(5.8ns clk-to-q), don't trust it. For real critical paths run nextpnr inside the sandbox after
+`mrg pnr` (see git log 95dff82 message / this note): cloud_fpga_soc.json in /tmp/mrg_build_*/soc/gateware.
 
-Design: one sequential FSM (state register `st`, names in STATES). Memories all 1R1W:
-arena 2^AW x 36 (two 18-bit lanes; clause = {next1,next0} word + literals 2/word, END bit 16 on
-last lit; learned clauses have a header word {used, lbd} before), heads (2V x ptr), vinfo
-{lvl,phase,val,asg}, reason, seen, levstamp (LBD), trail, VMTF prev/next/stamp, analyzed.
-Watch ptr = word<<1|slot. BCP visit ~3 cycles if other watch true, +2/lit scanned, +4 to move.
-Reduce: at restart when conflicts >= next_reduce (2000, +300 each), or when arena free <
-n/2+8 words (emergency levels: 0 keep used|lbd<=K, 1 keep lbd<=K, 2 drop all learned).
-Reduce = backtrack 0, clear heads, relink originals, compact+relink kept learned, qhead=0.
-Abort -> CLEAR state (2V cycles clearing heads/vinfo/seen/levstamp); idle is high
-during CLEAR, but load_ready is low so the bus stalls (~4k cycles) until clearing ends.
+Algorithm: 2WL with watch lists threaded through clauses; 1UIP; local minimization; LBD;
+VMTF with bumps sorted by stamp (merge sort, <=256 vars); glucose EMA restarts (fast 1/32,
+slow 1/4096, restart if fast > 1.25 slow and >=50 conflicts); phase saving (init false);
+reduce every 2000+300k conflicts at restart (keep used-since-last-reduce or lbd<=2), plus
+emergency reduce when arena free < n/2+8 words (levels: keep lbd<=2, then drop all learned;
+level persists until the next periodic reduce). Reduce rebuilds all watches, re-propagates level 0.
+Arena layout (HW): word a = {lit1,lit0}, a+1 = {next1,next0}, a+2.. = lits, END bit 16;
+learned header {used,lbd} at a-1. Abort -> CLEAR (2V cycles) with idle high, load stalled.
 
-v1 build (VB=11 => 2047 vars, AW=14 => 16K words): our part ~5.1k LUT, 1.5k FF, 53 BRAM
-(local pnr, SoC baseline subtracted), Fmax 106 MHz at 87.5 MHz target; clock_hz 87.5 MHz (90 MHz has no PLL config with the 50 MHz SoC clock!).
-C-model estimate (200 s @ 87.5-90 MHz): solves 047 049 052 058 061 062 066 083 102 MRB1-7c20 (10). With AW=15 (+32 BRAM) also 100, 196 (both trivial); many others rejected for arena size at AW=14.
+Build (VB=11: 2047 vars, AW=14: 16K words): ~6.4k LUT, 1.8k FF, 54 BRAM (SoC baseline
+5468 LUT/2694 FF/25 BRAM subtracted), Fmax 72-82 MHz across runs (SoC pnr is not
+deterministic) -> clock_hz 70 MHz. PLL: 50 MHz SoC + design clock must share a VCO; 90 fails,
+87.5/80/75/70 work.
+C-model estimate @75 MHz/200 s: 12 public solved (047 049 052 058 059 061 062 066 083 102
+7c20 e234); with AW=15 also 100 and 196. CaDiCaL (2M conflicts) solves 21.
+Ideas not done: target phases/rephasing (TARGET=1 in cmodel: no gain), Luby vs EMA mix,
+bigger arena (AW=15, +32 BRAM), dense 3-lits/word layout, registered BRAM outputs for Fmax.
