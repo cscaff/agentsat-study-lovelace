@@ -31,7 +31,8 @@ def solver_cls(**kw):
 def model_for(nv, clauses, **kw):
     return Model(nv, clauses, arena_size=2 * 2 ** kw.get("aw", 9), stamp_bits=kw.get("sw", 18),
                  luby_unit=kw.get("luby_unit", 128), reduce_first=kw.get("reduce_first", 2000),
-                 reduce_inc=kw.get("reduce_inc", 300), keep_lbd=kw.get("keep_lbd", 2))
+                 reduce_inc=kw.get("reduce_inc", 300), keep_lbd=kw.get("keep_lbd", 2),
+                 sort_cap=kw.get("sort_cap", 256), ema=kw.get("ema", 1))
 
 
 async def wb(ctx, dut, adr, we=False, data=0, maxwait=20000):

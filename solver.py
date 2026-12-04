@@ -27,10 +27,13 @@ LUBY_UNIT = 128
 REDUCE_FIRST = 2000
 REDUCE_INC = 300
 KEEP_LBD = 2
+EMA = True       # glucose-style EMA restarts (else Luby)
+SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
 STATES = """CLEAR LOAD LUNIT1 LEND LDONE LK0 LK1 LK2 LK3 START0 VINIT
 P0 P1 P2 PC1 PC2 SC1 SC2 F0 F1 F2 F3
 CF0 AN_CL AN_L1 AN_L2 AN_L3 AN_T0 AN_T1 AN_T2 AN_R AN_FIN
+MN0 MN1 MN2 MN3 MS1 MS2 MK0 MK1 MNEND MG0 MR0 MR1 MR2 MM
 BU0 BU1 BU2 BU3 BU4 RN1 RN2 LN0 LN1 LN2 LN3 LN4 LN5 ASSERT
 D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RL0 RL1 RL2 RL3 RL4 RDONE
 DONE REJECT HALT""".split()
@@ -43,7 +46,9 @@ class Solver(Elaboratable):
     max_lits = 2 ** (AW + 1) - 4
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
-                 reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD):
+                 reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP):
+        self.ema = ema
+        self.sort_cap = sort_cap
         self.vb, self.aw, self.sw = vb, aw, sw
         self.luby_unit, self.reduce_first, self.reduce_inc = luby_unit, reduce_first, reduce_inc
         self.keep_lbd = keep_lbd
@@ -71,6 +76,8 @@ class Solver(Elaboratable):
     def elaborate(self, platform):
         m = Module()
         VB, AW, SW = self.vb, self.aw, self.sw
+        SORT_CAP = self.sort_cap
+        SCB = (SORT_CAP - 1).bit_length()
         V = 2 ** VB
         A = 2 ** AW
         LW = VB + 1
@@ -97,6 +104,7 @@ class Solver(Elaboratable):
         _, nr, nw = mem("vnext", VB, V)
         _, str_, stw = mem("stamp", SW, V)
         _, anr, anw = mem("analyzed", VB, V)
+        _, sbr, sbw = mem("sortbuf", SW + VB, 2 * SORT_CAP)   # {stamp, var}, two halves
 
         st = self.state
         m.d.comb += self.idle.eq(0)
@@ -189,8 +197,32 @@ class Solver(Elaboratable):
         r_l1 = Signal(LW)
         r_e1 = Signal()
         r_lbd = Signal(6)
+        ema_fast = Signal(signed(26))
+        ema_slow = Signal(signed(26))
+        mi = Signal(VB + 1)
+        mj = Signal(VB + 1)
+        mq = Signal(LW)
+        mqlvl = Signal(VB)
+        xl = Signal(LW)
+        xend = Signal()
+        sorted_ = Signal()
+        sw_w = Signal(VB + 1)     # merge run width
+        s_src = Signal()          # half holding the current runs
+        s_lo = Signal(VB + 1)
+        s_ia = Signal(VB + 1)
+        s_ea = Signal(VB + 1)
+        s_ib = Signal(VB + 1)
+        s_eb = Signal(VB + 1)
+        s_o = Signal(VB + 1)
+        s_ha = Signal(SW + VB)
+        s_hb = Signal(SW + VB)
+        s_rfa = Signal()
+        s_rfb = Signal()
         rlevel = Signal(2)
         emerg = Signal(2)
+
+        self.dbg = dict(s_ia=s_ia, s_ib=s_ib, s_ea=s_ea, s_eb=s_eb, s_o=s_o, sw_w=sw_w, s_lo=s_lo, s_ha=s_ha, s_hb=s_hb, sbra=sbr.addr, sbrd=sbr.data, bv=bv, s_src=s_src, sorted_=sorted_, mq=mq, mi=mi, mj=mj, hk=hk, xl=xl, dl=dl, tlen=tlen, free=free, lbd=lbd, nlearn=nlearn, acnt=acnt,
+                        maxlvl=maxlvl, uip=uip, since=since, ema_fast=ema_fast, ema_slow=ema_slow)
 
         # ------------------------------------------------------------ helpers
         def var(lit):
@@ -261,6 +293,11 @@ class Solver(Elaboratable):
                 wr(lw, lvl_l, conflicts[:16])
                 with m.If(lbd != 63):
                     m.d.sync += lbd.eq(lbd + 1)
+
+        def u8(x):
+            t = Signal(SCB)
+            m.d.comb += t.eq(x)
+            return t
 
         cur_w = cur[1:]
         cur_s = cur[0]
@@ -364,7 +401,7 @@ class Solver(Elaboratable):
                 m.d.sync += [
                     lstart.eq(free), vi_i.eq(1),
                     n.eq(self.nvars[:VB]),
-                    conflicts.eq(0), since.eq(0), emerg.eq(0), lu.eq(1), lv.eq(1),
+                    conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0), lu.eq(1), lv.eq(1),
                     rlimit.eq(self.luby_unit), next_reduce.eq(self.reduce_first),
                     red_int.eq(self.reduce_first),
                 ]
@@ -470,7 +507,11 @@ class Solver(Elaboratable):
             with m.Case(S["D0"]):
                 m.d.comb += [vr.addr.eq(search), pr.addr.eq(search), str_.addr.eq(search)]
                 m.d.sync += dv.eq(search)
-                with m.If(since >= rlimit):
+                if self.ema:
+                    do_restart = (since >= 50) & (ema_fast > ema_slow + (ema_slow >> 2))
+                else:
+                    do_restart = since >= rlimit
+                with m.If(do_restart):
                     go("RS0")
                 with m.Elif(search == 0):
                     m.d.sync += res.eq(1)
@@ -488,6 +529,7 @@ class Solver(Elaboratable):
                     m.d.sync += [search.eq(dv), search_stamp.eq(str_.data), dl.eq(dl + 1)]
                     vi_write(dv, 1, vi_ph, vi_ph, dl + 1)
                     wr(tw, tlen, Cat(~vi_ph, dv))
+                    wr(rw, dv, 0)
                     m.d.sync += tlen.eq(tlen + 1)
                     go("P0")
 
@@ -557,9 +599,9 @@ class Solver(Elaboratable):
                 go("AN_L1")
             with m.Case(S["AN_L1"]):
                 x = Mux(hk[0], lane_hi, lane_lo)
-                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW]))]
+                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
+                             str_.addr.eq(var(x[:LW]))]
                 m.d.sync += [q.eq(x[:LW]), qend.eq(x[16])]
-                levstamp_check()
                 go("AN_L2")
             with m.Case(S["AN_L2"]):
                 v = var(q)
@@ -568,23 +610,19 @@ class Solver(Elaboratable):
                 with m.If((v != pv) & ~sr.data & (vi_lvl != 0)):
                     wr(sw_, v, 1)
                     wr(anw, acnt, v)
+                    with m.If(acnt < SORT_CAP):
+                        wr(sbw, acnt, Cat(v, str_.data))
                     m.d.sync += acnt.eq(acnt + 1)
                     with m.If(vi_lvl == dl):
                         m.d.sync += pathc.eq(pathc + 1)
                     with m.Else():
                         aw_half(Cat(C(0, 1), an_base) + 2 + nlearn, q)
-                        m.d.sync += [newlow.eq(1), lastlit.eq(q), nlearn.eq(nlearn + 1)]
-                        with m.If(nlearn == 1):
-                            m.d.sync += firstlit.eq(q)
-                        with m.If(vi_lvl > maxlvl):
-                            m.d.sync += [maxlvl.eq(vi_lvl), maxpos.eq(nlearn), maxlit.eq(q)]
+                        m.d.sync += nlearn.eq(nlearn + 1)
                 with m.If(qend):
                     go("AN_L3")
                 with m.Else():
                     go("AN_L1")
             with m.Case(S["AN_L3"]):
-                levstamp_check()
-                m.d.sync += newlow.eq(0)
                 go("AN_T0")
             with m.Case(S["AN_T0"]):
                 m.d.comb += tr.addr.eq(idx)
@@ -608,21 +646,128 @@ class Solver(Elaboratable):
                 m.d.sync += c.eq(rr.data)
                 go("AN_CL")
             with m.Case(S["AN_FIN"]):
-                m.d.sync += [uip.eq(p_lit ^ 1), bj.eq(0)]
-                go("BU0")
+                m.d.sync += [uip.eq(p_lit ^ 1), bj.eq(0), mi.eq(1), mj.eq(1), maxlvl.eq(0),
+                             maxpos.eq(1), lbd.eq(1)]
+                go("MN1")
+
+            # ================================================ minimization
+            # drop learned literal q if every other literal of reason(q) is
+            # seen or at level 0; recompute maxlvl/maxpos/lbd on kept ones.
+            hq = Signal(AW + 1)
+            m.d.comb += hq.eq(Cat(C(0, 1), an_base) + 2 + mi)
+            with m.Case(S["MN1"]):
+                m.d.comb += ar.addr.eq(hq >> 1)
+                with m.If(mi == nlearn):
+                    go("MNEND")
+                with m.Else():
+                    go("MN2")
+            with m.Case(S["MN2"]):
+                x = Mux(hq[0], lane_hi, lane_lo)
+                m.d.comb += [vr.addr.eq(var(x[:LW])), rr.addr.eq(var(x[:LW]))]
+                m.d.sync += mq.eq(x[:LW])
+                go("MN3")
+            with m.Case(S["MN3"]):
+                m.d.sync += [mqlvl.eq(vi_lvl), hk.eq(Cat(C(0, 1), rr.data) + 2)]
+                m.d.comb += ar.addr.eq(rr.data + 1)
+                with m.If(rr.data == 0):
+                    go("MK0")
+                with m.Else():
+                    go("MS1")
+            with m.Case(S["MS1"]):
+                x = Mux(hk[0], lane_hi, lane_lo)
+                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
+                             ar.addr.eq((hk + 1) >> 1)]
+                m.d.sync += [xl.eq(x[:LW]), xend.eq(x[16])]
+                go("MS2")
+            with m.Case(S["MS2"]):
+                with m.If((var(xl) != var(mq)) & ~sr.data & (vi_lvl != 0)):
+                    go("MK0")
+                with m.Elif(xend):
+                    m.d.sync += mi.eq(mi + 1)
+                    go("MN1")
+                with m.Else():
+                    hk1 = Signal(AW + 1)
+                    m.d.comb += hk1.eq(hk + 1)
+                    x = Mux(hk1[0], lane_hi, lane_lo)
+                    m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
+                                 ar.addr.eq((hk1 + 1) >> 1)]
+                    m.d.sync += [xl.eq(x[:LW]), xend.eq(x[16]), hk.eq(hk1)]
+            with m.Case(S["MK0"]):
+                aw_half(Cat(C(0, 1), an_base) + 2 + mj, mq)
+                m.d.comb += lr.addr.eq(mqlvl)
+                m.d.sync += lastlit.eq(mq)
+                with m.If(mj == 1):
+                    m.d.sync += firstlit.eq(mq)
+                with m.If(mqlvl > maxlvl):
+                    m.d.sync += [maxlvl.eq(mqlvl), maxpos.eq(mj), maxlit.eq(mq)]
+                go("MK1")
+            with m.Case(S["MK1"]):
+                with m.If(lr.data != conflicts[:16]):
+                    wr(lw, mqlvl, conflicts[:16])
+                    with m.If(lbd != 63):
+                        m.d.sync += lbd.eq(lbd + 1)
+                m.d.sync += [mi.eq(mi + 1), mj.eq(mj + 1)]
+                go("MN1")
+            with m.Case(S["MNEND"]):
+                m.d.sync += [nlearn.eq(mj), sw_w.eq(1), s_src.eq(0), s_lo.eq(0),
+                             sorted_.eq(acnt <= SORT_CAP)]
+                with m.If(acnt <= SORT_CAP):
+                    go("MR0")
+                with m.Else():
+                    go("BU0")
+
+            # ================================================ merge sort
+            # bottom-up merge sort of sortbuf[0..acnt) by stamp, ping-pong
+            # between the two halves; 1 element per cycle.
+            with m.Case(S["MR0"]):
+                with m.If(sw_w >= acnt):
+                    go("BU0")
+                with m.Elif(s_lo >= acnt):
+                    m.d.sync += [s_src.eq(~s_src), sw_w.eq(sw_w << 1), s_lo.eq(0)]
+                with m.Else():
+                    ea = Mux(s_lo + sw_w < acnt, s_lo + sw_w, acnt)
+                    eb = Mux(s_lo + (sw_w << 1) < acnt, s_lo + (sw_w << 1), acnt)
+                    m.d.sync += [s_ia.eq(s_lo), s_ea.eq(ea), s_ib.eq(ea), s_eb.eq(eb),
+                                 s_o.eq(s_lo), s_rfa.eq(1), s_rfb.eq(0)]
+                    m.d.comb += sbr.addr.eq(Cat(u8(s_lo), s_src))
+                    go("MR1")
+            with m.Case(S["MR1"]):
+                m.d.comb += sbr.addr.eq(Cat(u8(s_ib), s_src))
+                m.d.sync += [s_rfa.eq(0), s_rfb.eq(1)]
+                m.d.sync += s_ha.eq(sbr.data)
+                go("MM")
+            with m.Case(S["MM"]):
+                ha = Mux(s_rfa, sbr.data, s_ha)
+                hb = Mux(s_rfb, sbr.data, s_hb)
+                m.d.sync += [s_ha.eq(ha), s_hb.eq(hb), s_rfa.eq(0), s_rfb.eq(0)]
+                aval = s_ia < s_ea
+                bval = s_ib < s_eb
+                take_a = aval & (~bval | (ha[VB:] < hb[VB:]))
+                with m.If(~aval & ~bval):
+                    m.d.sync += s_lo.eq(s_lo + (sw_w << 1))
+                    go("MR0")
+                with m.Elif(take_a):
+                    wr(sbw, Cat(u8(s_o), ~s_src), ha)
+                    m.d.comb += sbr.addr.eq(Cat(u8((s_ia + 1)), s_src))
+                    m.d.sync += [s_ia.eq(s_ia + 1), s_o.eq(s_o + 1), s_rfa.eq(1)]
+                with m.Else():
+                    wr(sbw, Cat(u8(s_o), ~s_src), hb)
+                    m.d.comb += sbr.addr.eq(Cat(u8((s_ib + 1)), s_src))
+                    m.d.sync += [s_ib.eq(s_ib + 1), s_o.eq(s_o + 1), s_rfb.eq(1)]
 
             # ======================================================== bump
             with m.Case(S["BU0"]):
-                m.d.comb += anr.addr.eq(bj)
+                m.d.comb += [anr.addr.eq(bj), sbr.addr.eq(Cat(u8(bj), s_src))]
                 with m.If(bj == acnt):
                     go("LN0")
                 with m.Else():
                     go("BU1")
             with m.Case(S["BU1"]):
-                wr(sw_, anr.data, 0)
-                m.d.comb += [pr.addr.eq(anr.data), nr.addr.eq(anr.data)]
-                m.d.sync += bv.eq(anr.data)
-                with m.If(anr.data == last):
+                bvar = Mux(sorted_, sbr.data[:VB], anr.data)
+                wr(sw_, bvar, 0)
+                m.d.comb += [pr.addr.eq(bvar), nr.addr.eq(bvar)]
+                m.d.sync += bv.eq(bvar)
+                with m.If(bvar == last):
                     m.d.sync += bj.eq(bj + 1)
                     go("BU0")
                 with m.Else():
@@ -663,6 +808,13 @@ class Solver(Elaboratable):
 
             # ======================================================== learn
             with m.Case(S["LN0"]):
+                lbd_sh = Signal(signed(26))
+                dfast = Signal(signed(26))
+                dslow = Signal(signed(26))
+                m.d.comb += [lbd_sh.eq(lbd << 16), dfast.eq(lbd_sh - ema_fast),
+                             dslow.eq(lbd_sh - ema_slow)]
+                m.d.sync += [ema_fast.eq(ema_fast + (dfast >> 5)),
+                             ema_slow.eq(ema_slow + (dslow >> 12))]
                 with m.If(nlearn == 1):
                     m.d.sync += assert_reason.eq(0)
                     backtrack(0, "ASSERT")

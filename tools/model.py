@@ -26,7 +26,9 @@ BASE = 2
 class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
-                 keep_lbd=2):
+                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256):
+        self.minimize, self.ema, self.sortbump, self.sort_cap = minimize, ema, sortbump, sort_cap
+        self.ema_fast = self.ema_slow = 0
         self.n = n = nvars
         self.A = arena_size
         self.SMAX = (1 << stamp_bits) - 1
@@ -268,7 +270,7 @@ class Model:
                         if lv > maxlvl:
                             maxlvl = lv
                             maxpos = nlearn
-                        if self.levstamp[lv] != stampid:
+                        if not self.minimize and self.levstamp[lv] != stampid:
                             self.levstamp[lv] = stampid
                             lbd += 1
                         nlearn += 1
@@ -287,10 +289,48 @@ class Model:
                 break
             c = self.reason[pv]
         uip = p ^ 1
+        if self.minimize:
+            j, maxlvl, maxpos, lbd = 1, 0, 1, 1
+            self.cyc += 1
+            for i in range(1, nlearn):
+                q = arena[lp + i] & LITMASK
+                v = q >> 1
+                r = self.reason[v]
+                keep = True
+                self.cyc += 2
+                if r:
+                    keep = False
+                    self.cyc += 2
+                    k = r + 2
+                    while True:
+                        w = arena[k]
+                        x = (w & LITMASK) >> 1
+                        self.cyc += 1
+                        if x != v and not seen[x] and level[x] > 0:
+                            keep = True
+                            break
+                        if w & END:
+                            break
+                        k += 1
+                if keep:
+                    lv = level[v]
+                    arena[lp + j] = q
+                    if lv > maxlvl:
+                        maxlvl, maxpos = lv, j
+                    if self.levstamp[lv] != stampid:
+                        self.levstamp[lv] = stampid
+                        lbd += 1
+                    j += 1
+            nlearn = j
+        if self.sortbump and len(analyzed) <= self.sort_cap:
+            na = len(analyzed)
+            self.cyc += 2 * na * max(0, (na - 1).bit_length())
+            analyzed.sort(key=lambda x: self.stamp[x])
         for v in analyzed:
             seen[v] = 0
             self.bump(v)
         lbd = min(lbd, 63)
+        self.last_lbd = lbd
         if nlearn == 1:
             self.backtrack(0)
             self.assign(uip, 0, 0)
@@ -370,9 +410,12 @@ class Model:
                     self.reduce(self.emerg)
                     continue
                 self.analyze(confl)
+                self.ema_fast += ((self.last_lbd << 16) - self.ema_fast) >> 5
+                self.ema_slow += ((self.last_lbd << 16) - self.ema_slow) >> 12
                 continue
             # decide
-            if self.since_restart >= self.restart_limit:
+            if (self.since_restart >= 50 and self.ema_fast > self.ema_slow + (self.ema_slow >> 2)
+                    if self.ema else self.since_restart >= self.restart_limit):
                 self.since_restart = 0
                 self.restarts += 1
                 u, v = self.lu, self.lv
