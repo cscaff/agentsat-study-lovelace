@@ -18,6 +18,7 @@ typedef long long i64;
 static int emarestart, sortbump;
 static i64 sum_na;
 static i64 ema_fast, ema_slow, last_lbd;
+static int mode, stable; static i64 next_switch, mode_len;
 static int minimize, target, phase_init, best_trail;
 static unsigned char *tgt;
 static int n, A, SMAX, luby_unit, reduce_inc, keep_lbd;
@@ -252,6 +253,7 @@ int main(int argc, char **argv) {
     phase_init = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
     emarestart = getenv("EMA") ? atoi(getenv("EMA")) : 0;
     sortbump = getenv("SORTBUMP") ? atoi(getenv("SORTBUMP")) : 0;
+    mode = getenv("MODE") ? atoi(getenv("MODE")) : 0; mode_len = mode; next_switch = mode;
     minimize = getenv("MINIMIZE") ? atoi(getenv("MINIMIZE")) : 0;
     i64 maxcyc = getenv("MAXCYC") ? atoll(getenv("MAXCYC")) : (i64)18e9;
     FILE *f = fopen(path, "r");
@@ -305,7 +307,7 @@ int main(int argc, char **argv) {
             cyc += 4;
             if (dl == 0) { res = "UNSAT"; break; }
             conflicts++; since++;
-            if (target && tlen > best_trail) {
+            if (target && (!mode || stable) && tlen > best_trail) {
                 best_trail = tlen;
                 for (int i = 0; i < tlen; i++) tgt[trail[i] >> 1] = 1 - (trail[i] & 1);
                 cyc += tlen;
@@ -319,7 +321,13 @@ int main(int argc, char **argv) {
             ema_slow += ((last_lbd << 16) - ema_slow) >> 12;
             continue;
         }
-        if (emarestart ? (since >= 50 && ema_fast > ema_slow + (ema_slow >> 2)) : since >= rlimit) {
+        if (mode && conflicts >= next_switch) {
+            stable = !stable; mode_len *= 2; next_switch = conflicts + mode_len;
+            if (stable) { for (int i = 1; i <= n; i++) tgt[i] = phase[i]; cyc += n; best_trail = 0; lu = 1; lv = 1; rlimit = luby_unit; }
+            since = 0;
+        }
+        int use_ema = mode ? !stable : emarestart;
+        if (use_ema ? (since >= 50 && ema_fast > ema_slow + (ema_slow >> 2)) : since >= rlimit) {
             since = 0; restarts++;
             if ((lu & -lu) == lv) { lu++; lv = 1; } else lv *= 2;
             rlimit = lv * luby_unit;
@@ -334,7 +342,7 @@ int main(int argc, char **argv) {
         if (!v) { res = "SAT"; break; }
         search = v; search_stamp = stamp[v];
         dl++; decisions++;
-        assign(2 * v + (1 - (target ? tgt[v] : phase[v])), dl, 0);
+        assign(2 * v + (1 - ((target && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
     }
     if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,
