@@ -63,3 +63,10 @@ C-model estimate @75 MHz/200 s: 12 public solved (047 049 052 058 059 061 062 06
 7c20 e234); with AW=15 also 100 and 196. CaDiCaL (2M conflicts) solves 21.
 Ideas not done: target phases/rephasing (TARGET=1 in cmodel: no gain), Luby vs EMA mix,
 bigger arena (AW=15, +32 BRAM), dense 3-lits/word layout, registered BRAM outputs for Fmax.
+
+## Lead decisions (keep in mind)
+- FINAL ranking = 140 held-out instances (T=1000 s there!), not the public 70. Don't overfit capacity
+  or heuristics to the public set. Keep max_vars >= 2047.
+- Final round T=1000 s: an instance solved in 200-1000 s counts there. Long-run robustness matters
+  (no counter overflows, arena reduce must keep working for 1000 s at our clock).
+- Budget target: <= ~$4/h average. Teammates work in capped rounds, then stop.

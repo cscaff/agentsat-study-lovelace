@@ -14,5 +14,5 @@ open('/core/top.v', 'w').write(verilog.convert(e, name='top', ports=[e.wb_cyc, e
 PY
 docker run --rm --network=none -v /tmp/core:/core $IMG bash -c "
 cd /core && /opt/venv/bin/python gen.py && yosys -q -l yosys.log -p 'synth_ecp5 -top top -json top.json' top.v && \
-nextpnr-ecp5 --85k --package CABGA381 --json top.json --freq $MHZ --out-of-context --report report.json -l nextpnr.log --seed 1 >/dev/null 2>&1; \
+nextpnr-ecp5 --um5g-85k --speed 8 --package CABGA381 --json top.json --freq $MHZ --out-of-context --report report.json -l nextpnr.log --seed 1 >/dev/null 2>&1; \
 grep -E 'Max frequency|LUT4|TRELLIS_FF|DP16KD' nextpnr.log | tail -6"
