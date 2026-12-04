@@ -501,7 +501,7 @@ class Solver(Elaboratable):
                 backtrack(0, "RS1")
             with m.Case(S["RS1"]):
                 with m.If(conflicts >= next_reduce):
-                    m.d.sync += [red_int.eq(red_int + self.reduce_inc), rlevel.eq(0),
+                    m.d.sync += [red_int.eq(red_int + self.reduce_inc), rlevel.eq(0), emerg.eq(0),
                                  next_reduce.eq(conflicts + red_int + self.reduce_inc),
                                  cl_i.eq(0)]
                     go("RD0")
@@ -544,7 +544,7 @@ class Solver(Elaboratable):
                                      emerg.eq(Mux(emerg == 2, 2, emerg + 1))]
                         backtrack(0, "RD0")
                     with m.Else():
-                        m.d.sync += [an_base.eq(free + 1), emerg.eq(0), nlearn.eq(1), maxlvl.eq(0),
+                        m.d.sync += [an_base.eq(free + 1), nlearn.eq(1), maxlvl.eq(0),
                                      maxpos.eq(1), lbd.eq(1), pathc.eq(0), idx.eq(tlen - 1),
                                      pv.eq(0), c.eq(confl), acnt.eq(0), newlow.eq(0)]
                         go("AN_CL")

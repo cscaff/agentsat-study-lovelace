@@ -369,7 +369,6 @@ class Model:
                     self.emerg = min(self.emerg + 1, 2)
                     self.reduce(self.emerg)
                     continue
-                self.emerg = 0
                 self.analyze(confl)
                 continue
             # decide
@@ -387,6 +386,7 @@ class Model:
                 if self.conflicts >= self.next_reduce:
                     self.reduce_interval += self.reduce_inc
                     self.next_reduce = self.conflicts + self.reduce_interval
+                    self.emerg = 0
                     self.reduce()
                 continue
             v = self.search

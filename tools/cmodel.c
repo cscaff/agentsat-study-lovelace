@@ -15,6 +15,10 @@
 typedef unsigned int u32;
 typedef long long i64;
 
+static int emarestart, sortbump;
+static i64 ema_fast, ema_slow, last_lbd;
+static int minimize, target, phase_init, best_trail;
+static unsigned char *tgt;
 static int n, A, SMAX, luby_unit, reduce_inc, keep_lbd;
 static u32 *arena, *heads;
 static unsigned char *val, *value, *phase, *seen;
@@ -138,7 +142,7 @@ static void analyze(int confl) {
                 else {
                     arena[lp + nlearn] = q;
                     if (lv > maxlvl) { maxlvl = lv; maxpos = nlearn; }
-                    if (levstamp[lv] != stampid) { levstamp[lv] = stampid; lbd++; }
+                    if (!minimize && levstamp[lv] != stampid) { levstamp[lv] = stampid; lbd++; }
                     nlearn++;
                 }
             }
@@ -151,8 +155,42 @@ static void analyze(int confl) {
         c = reason[pv];
     }
     int uip = p ^ 1;
+    if (minimize) {
+        /* local minimization: drop lit whose reason's other lits are all seen or level 0;
+           recompute maxlvl/maxpos/lbd over kept lits (written compacted in place) */
+        int j = 1; maxlvl = 0; maxpos = 1; lbd = 1;
+        cyc += 1;
+        for (int i = 1; i < nlearn; i++) {
+            int q = arena[lp + i] & LITMASK, v = q >> 1, r = reason[v], keep = 1;
+            cyc += 2;
+            if (r) {
+                keep = 0;
+                cyc += 2;
+                for (int k = r + 2;; k++) {
+                    u32 w = arena[k]; int x = (w & LITMASK) >> 1;
+                    cyc += 1;
+                    if (x != v && !seen[x] && level[x] > 0) { keep = 1; break; }
+                    if (w & END) break;
+                }
+            }
+            if (keep) {
+                int lv = level[v];
+                arena[lp + j] = q;
+                if (lv > maxlvl) { maxlvl = lv; maxpos = j; }
+                if (levstamp[lv] != stampid) { levstamp[lv] = stampid; lbd++; }
+                j++;
+            }
+        }
+        nlearn = j;
+    }
+    if (sortbump) { /* insertion sort analyzed by stamp */
+        for (int i = 1; i < na; i++) { int x = analyzed[i], j = i - 1;
+            while (j >= 0 && stamp[analyzed[j]] > stamp[x]) { analyzed[j + 1] = analyzed[j]; j--; }
+            analyzed[j + 1] = x; }
+    }
     for (int i = 0; i < na; i++) { seen[analyzed[i]] = 0; bump(analyzed[i]); }
     if (lbd > 63) lbd = 63;
+    last_lbd = lbd;
     if (nlearn == 1) { backtrack(0); assign(uip, 0, 0); cyc += 2; return; }
     u32 fst = arena[lp + 1], mlit = arena[lp + maxpos];
     arena[lp] = uip; arena[lp + 1] = mlit; arena[lp + maxpos] = fst;
@@ -206,6 +244,11 @@ int main(int argc, char **argv) {
     reduce_inc = argc > 7 ? atoi(argv[7]) : 300;
     keep_lbd = argc > 8 ? atoi(argv[8]) : 2;
     SMAX = (1 << sb) - 1;
+    target = getenv("TARGET") ? atoi(getenv("TARGET")) : 0;
+    phase_init = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
+    emarestart = getenv("EMA") ? atoi(getenv("EMA")) : 0;
+    sortbump = getenv("SORTBUMP") ? atoi(getenv("SORTBUMP")) : 0;
+    minimize = getenv("MINIMIZE") ? atoi(getenv("MINIMIZE")) : 0;
     i64 maxcyc = getenv("MAXCYC") ? atoll(getenv("MAXCYC")) : (i64)18e9;
     FILE *f = fopen(path, "r");
     if (!f) { perror(path); return 1; }
@@ -245,6 +288,8 @@ int main(int argc, char **argv) {
     const char *name = strrchr(path, '/'); name = name ? name + 1 : path;
     const char *res;
     if ((A >> 1) - (freep >> 1) < (n >> 1) + 64) reject_f = 1;
+    tgt = calloc(n + 1, 1);
+    for (int i = 1; i <= n; i++) { phase[i] = phase_init; tgt[i] = phase_init; }
     for (int i = 1; i <= n; i++) { prv[i] = i - 1; nxt[i] = i < n ? i + 1 : 0; stamp[i] = i; }
     first = n ? 1 : 0; last = n; stampctr = n; search = n; search_stamp = n; cyc += n + 4;
     i64 lu = 1, lv = 1, rlimit = luby_unit, since = 0, next_reduce = reduce_first, red_int = reduce_first;
@@ -256,20 +301,27 @@ int main(int argc, char **argv) {
             cyc += 4;
             if (dl == 0) { res = "UNSAT"; break; }
             conflicts++; since++;
+            if (target && tlen > best_trail) {
+                best_trail = tlen;
+                for (int i = 0; i < tlen; i++) tgt[trail[i] >> 1] = 1 - (trail[i] & 1);
+                cyc += tlen;
+            }
             if (conflicts >= cap || cyc > maxcyc) { res = "UNKNOWN"; break; }
             if ((A >> 1) - (freep >> 1) < (n >> 1) + 8) {
                 backtrack(0); emerg = emerg + 1 > 2 ? 2 : emerg + 1; reduce(emerg); continue;
             }
-            emerg = 0;
             analyze(confl);
+            ema_fast += ((last_lbd << 16) - ema_fast) >> 5;
+            ema_slow += ((last_lbd << 16) - ema_slow) >> 12;
             continue;
         }
-        if (since >= rlimit) {
+        if (emarestart ? (since >= 50 && ema_fast > ema_slow + (ema_slow >> 2)) : since >= rlimit) {
             since = 0; restarts++;
             if ((lu & -lu) == lv) { lu++; lv = 1; } else lv *= 2;
             rlimit = lv * luby_unit;
             backtrack(0);
-            if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; reduce(0); }
+            if (target == 1) best_trail = 0;
+            if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; emerg = 0; reduce(0); }
             continue;
         }
         int v = search;
@@ -278,7 +330,7 @@ int main(int argc, char **argv) {
         if (!v) { res = "SAT"; break; }
         search = v; search_stamp = stamp[v];
         dl++; decisions++;
-        assign(2 * v + (1 - phase[v]), dl, 0);
+        assign(2 * v + (1 - (target ? tgt[v] : phase[v])), dl, 0);
     }
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,
            decisions, cyc, conflicts ? cyc / conflicts : 0, restarts, reduces,
