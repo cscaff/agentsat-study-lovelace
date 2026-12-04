@@ -16,6 +16,7 @@ typedef unsigned int u32;
 typedef long long i64;
 
 static int emarestart, sortbump;
+static i64 sum_na;
 static i64 ema_fast, ema_slow, last_lbd;
 static int minimize, target, phase_init, best_trail;
 static unsigned char *tgt;
@@ -183,7 +184,10 @@ static void analyze(int confl) {
         }
         nlearn = j;
     }
-    if (sortbump) { /* insertion sort analyzed by stamp */
+    if (sortbump && na <= 256) { /* merge-sort cost estimate: 2 cycles per element per pass */
+        int lg = 0; while ((1 << lg) < na) lg++;
+        cyc += 2 * na * lg; sum_na += na; }
+    if (sortbump && na <= 256) { /* insertion sort analyzed by stamp */
         for (int i = 1; i < na; i++) { int x = analyzed[i], j = i - 1;
             while (j >= 0 && stamp[analyzed[j]] > stamp[x]) { analyzed[j + 1] = analyzed[j]; j--; }
             analyzed[j + 1] = x; }
@@ -332,6 +336,7 @@ int main(int argc, char **argv) {
         dl++; decisions++;
         assign(2 * v + (1 - (target ? tgt[v] : phase[v])), dl, 0);
     }
+    if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,
            decisions, cyc, conflicts ? cyc / conflicts : 0, restarts, reduces,
            (double)(clock() - t0) / CLOCKS_PER_SEC);
