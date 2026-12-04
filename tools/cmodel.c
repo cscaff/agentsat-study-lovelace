@@ -60,7 +60,7 @@ static void load_clause(int *lits, int len) {
 static int propagate(void) {
     while (qhead < tlen) {
         int p = trail[qhead], fl = p ^ 1;
-        cyc += 3;
+        cyc += 4;
         u32 prev = 0, cur = heads[fl];
         while (cur) {
             int a = cur >> 1, w = cur & 1;
