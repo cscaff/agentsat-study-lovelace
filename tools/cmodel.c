@@ -204,6 +204,7 @@ int main(int argc, char **argv) {
     reduce_inc = argc > 7 ? atoi(argv[7]) : 300;
     keep_lbd = argc > 8 ? atoi(argv[8]) : 2;
     SMAX = (1 << sb) - 1;
+    i64 maxcyc = getenv("MAXCYC") ? atoll(getenv("MAXCYC")) : (i64)18e9;
     FILE *f = fopen(path, "r");
     if (!f) { perror(path); return 1; }
     char line[1 << 16];
@@ -253,7 +254,7 @@ int main(int argc, char **argv) {
             cyc += 4;
             if (dl == 0) { res = "UNSAT"; break; }
             conflicts++; since++;
-            if (conflicts >= cap) { res = "UNKNOWN"; break; }
+            if (conflicts >= cap || cyc > maxcyc) { res = "UNKNOWN"; break; }
             if ((A >> 1) - (freep >> 1) < (n >> 1) + 8) {
                 backtrack(0); emerg = emerg + 1 > 2 ? 2 : emerg + 1; reduce(emerg); continue;
             }
