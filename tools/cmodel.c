@@ -62,13 +62,14 @@ static int propagate(void) {
             u32 nx = arena[a + w];
             int other = arena[a + 3 - w] & LITMASK;
             int vo = litval(other);
-            cyc += 4;
+            cyc += 2;
             if (vo == 1) { prev = cur; cur = nx; continue; }
             int found = 0, k = 2, l = 0; u32 wk = 0;
             if (!(arena[a + 3] & END)) {
+                cyc += 1;
                 for (;;) {
                     wk = arena[a + 2 + k]; l = wk & LITMASK;
-                    cyc += 2;
+                    cyc += 1;
                     if (litval(l) != -1) { found = k; break; }
                     if (wk & END) break;
                     k++;
@@ -79,7 +80,7 @@ static int propagate(void) {
                 arena[a + 2 + k] = fl | (wk & END);
                 if (prev == 0) heads[fl] = nx; else arena[(prev >> 1) + (prev & 1)] = nx;
                 arena[a + w] = heads[l]; heads[l] = cur;
-                cyc += 3;
+                cyc += 4;
                 cur = nx;
             } else if (vo == -1) {
                 return a;
@@ -99,8 +100,9 @@ static void renumber(void) {
     stampctr = i;
 }
 static void bump(int v) {
-    cyc += 5;
+    cyc += 2;
     if (v == last) return;
+    cyc += 3;
     int p = prv[v], nx = nxt[v];
     if (p) nxt[p] = nx; else first = nx;
     prv[nx] = p;
@@ -114,9 +116,9 @@ static void backtrack(int lvl) {
         if (level[v] <= lvl) break;
         tlen--; val[v] = 0; phase[v] = 1 - (l & 1);
         if (stamp[v] > search_stamp) { search = v; search_stamp = stamp[v]; }
-        cyc += 2;
+        cyc += 3;
     }
-    qhead = tlen; dl = lvl; cyc += 3;
+    qhead = tlen; dl = lvl; cyc += 4;
 }
 
 static void analyze(int confl) {
@@ -125,7 +127,7 @@ static void analyze(int confl) {
     for (;;) {
         if (c >= lstart) arena[c - 1] = 1;
         int k = c + 2;
-        cyc += 2;
+        cyc += 3;
         for (;;) {
             u32 w = arena[k]; int q = w & LITMASK, v = q >> 1;
             cyc += 2;
@@ -143,7 +145,7 @@ static void analyze(int confl) {
             if (w & END) break;
             k++;
         }
-        for (;;) { p = trail[idx--]; cyc += 2; if (seen[p >> 1]) break; }
+        cyc += 2; for (;;) { p = trail[idx--]; cyc += 2; if (seen[p >> 1]) break; }
         pv = p >> 1; pathC--;
         if (pathC == 0) break;
         c = reason[pv];
@@ -158,7 +160,7 @@ static void analyze(int confl) {
     arena[an - 2] = lbd; arena[an - 1] = 1;
     link_(an, uip, mlit);
     freep = (lp + nlearn + 1) & ~1;
-    cyc += 8;
+    cyc += 11;
     backtrack(maxlvl);
     assign(uip, maxlvl, an);
 }
