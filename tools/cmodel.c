@@ -200,7 +200,7 @@ static void walk(i64 budget_cyc) {
 }
 
 /* walk2: the hardware walk algorithm (deterministic, tick-budgeted) */
-static int walk2; static i64 last_walk_conf; static u32 xs;
+static int walk2, walkk = 1, reph, nreph, nred; static i64 last_walk_conf; static u32 xs;
 static u32 xnext(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
 static int wtab[64];
 static int walk_hw(void) {
@@ -450,7 +450,10 @@ int main(int argc, char **argv) {
     recmin = getenv("RECMIN") ? atoi(getenv("RECMIN")) : 0;
     block = getenv("BLOCK") ? atoi(getenv("BLOCK")) : 0;
     walk2 = getenv("WALK2") ? atoi(getenv("WALK2")) : 0;
-    xs = 0x12345678u;
+    xs = 0x12345678u ^ (getenv("SEED") ? (u32)atoi(getenv("SEED")) * 2654435761u : 0);
+    walkk = getenv("WALKK") ? atoi(getenv("WALKK")) : 1;
+    reph = getenv("REPH") ? atoi(getenv("REPH")) : 0;
+    if (reph) target = 9;   /* track best-trail phases only (not used for decisions) */
     for (int b = 0; b < 64; b++) { double x = pow(0.9 + b, -2.06) / pow(0.9, -2.06) * 65535.0; wtab[b] = x < 1 ? 1 : (int)x; }
     walkpct = getenv("WALK") ? atoi(getenv("WALK")) : 0;
     mark = calloc(n + 1, 1); mstack = malloc(4 * (n + 1)); toclear = malloc(4 * (n + 1));
@@ -477,7 +480,7 @@ int main(int argc, char **argv) {
                 if (conflicts > 10000 && tlen > 1.4 * ema_trail) since = 0;
                 ema_trail += (tlen - ema_trail) / 4096.0;
             }
-            if (target && (!mode || stable) && tlen > best_trail) {
+            if (target && (target == 9 || !mode || stable) && tlen > best_trail) {
                 best_trail = tlen;
                 for (int i = 0; i < tlen; i++) tgt[trail[i] >> 1] = 1 - (trail[i] & 1);
                 cyc += tlen;
@@ -505,7 +508,15 @@ int main(int argc, char **argv) {
             backtrack(0);
             if (target == 1) best_trail = 0;
             if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; emerg = 0; reduce(0);
-                if (walk2 && walk_hw()) reduce(3);   /* walk clobbers watches: relink all (keep all) */
+                if (walk2) {
+                    nred++;
+                    char act = 'W';
+                    if (reph) { static const char *cyc6 = "OWIWBW"; act = cyc6[nreph++ % 6]; }
+                    if (act == 'W') { if (nred % walkk == 0 && walk_hw()) reduce(3); }
+                    else if (act == 'O') { for (int x = 1; x <= n; x++) phase[x] = 0; cyc += n; }
+                    else if (act == 'I') { for (int x = 1; x <= n; x++) phase[x] = 1; cyc += n; }
+                    else if (act == 'B') { for (int x = 1; x <= n; x++) phase[x] = tgt[x]; cyc += n; best_trail = 0; }
+                }
                 if (walkpct) { walk((cyc - last_walk_cyc) * walkpct / 100); last_walk_cyc = cyc; } }
             continue;
         }
@@ -523,7 +534,7 @@ int main(int argc, char **argv) {
         if (!v) { res = "SAT"; break; }
         search = v; search_stamp = stamp[v];
         dl++; decisions++;
-        assign(2 * v + (1 - ((target && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
+        assign(2 * v + (1 - ((target && target != 9 && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
     }
     if (walkpct || walk2) fprintf(stderr, "walks %lld skipped %lld flips %lld\n", walks, walk_skipped, walkflips);
     if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
