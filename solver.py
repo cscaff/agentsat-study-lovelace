@@ -100,10 +100,9 @@ class Solver(Elaboratable):
         ar = arena.read_port()
         aw_ = arena.write_port(granularity=18)
         _, hr, hw = mem("heads", PW, 2 * V)
-        _, vr, vw = mem("vinfo", VB + 3, V)      # {lvl, phase, val, asg}
+        _, vr, vw = mem("vinfo", VB + 4, V)      # {seen, lvl, phase, val, asg}
         _, rr, rw = mem("reason", AW, V)
-        _, sr, sw_ = mem("seen", 1, V)
-        _, lr, lw = mem("levstamp", 16, V)
+        _, lr, lw = mem("levstamp", 9, V)      # LBD level stamps (conflicts mod 512)
         _, tr, tw = mem("trail", LW, V)
         _, pr, pw = mem("vprev", VB, V)
         _, nr, nw = mem("vnext", VB, V)
@@ -274,7 +273,9 @@ class Solver(Elaboratable):
         vi_asg = vr.data[0]
         vi_val = vr.data[1]
         vi_ph = vr.data[2]
-        vi_lvl = vr.data[3:]
+        vi_lvl = vr.data[3:3 + VB]
+        vi_seen = vr.data[3 + VB]
+        SEEN = 1 << (3 + VB)
 
         def lit_false(lit):   # uses vr.data: literal is false
             return vi_asg & (vi_val == lit[0])
@@ -306,8 +307,8 @@ class Solver(Elaboratable):
             go("B0")
 
         def levstamp_check():
-            with m.If(newlow & (lr.data != conflicts[:16])):
-                wr(lw, lvl_l, conflicts[:16])
+            with m.If(newlow & (lr.data != conflicts[:9])):
+                wr(lw, lvl_l, conflicts[:9])
                 with m.If(lbd != 63):
                     m.d.sync += lbd.eq(lbd + 1)
 
@@ -356,7 +357,6 @@ class Solver(Elaboratable):
                 m.d.comb += self.idle.eq(1)
                 wr(hw, cl_i, 0)
                 wr(vw, cl_i[:VB], 0)
-                wr(sw_, cl_i[:VB], 0)
                 wr(lw, cl_i[:VB], 0)
                 m.d.sync += cl_i.eq(cl_i + 1)
                 with m.If(cl_i == 2 * V - 1):
@@ -657,16 +657,15 @@ class Solver(Elaboratable):
                 go("AN_L1")
             with m.Case(S["AN_L1"]):
                 x = Mux(hk[0], lane_hi, lane_lo)
-                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
-                             str_.addr.eq(var(x[:LW]))]
+                m.d.comb += [vr.addr.eq(var(x[:LW])), str_.addr.eq(var(x[:LW]))]
                 m.d.sync += [q.eq(x[:LW]), qend.eq(x[16])]
                 go("AN_L2")
             with m.Case(S["AN_L2"]):
                 v = var(q)
                 m.d.comb += [lr.addr.eq(vi_lvl), ar_reg.eq(nhk_r[1:])]
                 m.d.sync += [lvl_l.eq(vi_lvl), newlow.eq(0), hk.eq(nhk_r), nhk_r.eq(nxt_hk(nhk_r, c))]
-                with m.If((v != pv) & ~sr.data & (vi_lvl != 0)):
-                    wr(sw_, v, 1)
+                with m.If((v != pv) & ~vi_seen & (vi_lvl != 0)):
+                    wr(vw, v, vr.data | SEEN)
                     wr(anw, acnt, v)
                     with m.If(acnt < SORT_CAP):
                         wr(sbw, acnt, Cat(v, str_.data))
@@ -686,13 +685,13 @@ class Solver(Elaboratable):
                 m.d.comb += tr.addr.eq(idx)
                 go("AN_T1")
             with m.Case(S["AN_T1"]):
-                m.d.comb += sr.addr.eq(var(tr.data))
+                m.d.comb += vr.addr.eq(var(tr.data))
                 m.d.sync += p_lit.eq(tr.data)
                 go("AN_T2")
             with m.Case(S["AN_T2"]):
                 m.d.comb += [rr.addr.eq(var(p_lit)), tr.addr.eq(idx - 1)]
                 m.d.sync += idx.eq(idx - 1)
-                with m.If(sr.data):
+                with m.If(vi_seen):
                     m.d.sync += [pv.eq(var(p_lit)), pathc.eq(pathc - 1)]
                     with m.If(pathc == 1):
                         go("AN_FIN")
@@ -733,16 +732,16 @@ class Solver(Elaboratable):
                     go("MS1")
             with m.Case(S["MS1"]):
                 x = Mux(hk[0], lane_hi, lane_lo)
-                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
+                m.d.comb += [vr.addr.eq(var(x[:LW])),
                              ar_reg.eq(mr)]          # hk == 2*mr: next lit is lane 1
                 m.d.sync += [xl.eq(x[:LW]), xend.eq(x[16]), msw.eq(mr + 2)]
                 go("MS2")
             with m.Case(S["MS2"]):
                 hk1 = nxt_hk(hk, mr)
                 x = Mux(hk1[0], lane_hi, lane_lo)
-                m.d.comb += [vr.addr.eq(var(x[:LW])), sr.addr.eq(var(x[:LW])),
+                m.d.comb += [vr.addr.eq(var(x[:LW])),
                              ar_reg.eq(msw)]
-                with m.If((var(xl) != var(mq)) & ~sr.data & (vi_lvl != 0)):
+                with m.If((var(xl) != var(mq)) & ~vi_seen & (vi_lvl != 0)):
                     go("MK0")
                 with m.Elif(xend):
                     m.d.sync += [mi.eq(mi + 1), hq_r.eq(lpos(an_base, mi + 1))]
@@ -760,8 +759,8 @@ class Solver(Elaboratable):
                     m.d.sync += [maxlvl.eq(mqlvl), maxpos.eq(mj), maxlit.eq(mq)]
                 go("MK1")
             with m.Case(S["MK1"]):
-                with m.If(lr.data != conflicts[:16]):
-                    wr(lw, mqlvl, conflicts[:16])
+                with m.If(lr.data != conflicts[:9]):
+                    wr(lw, mqlvl, conflicts[:9])
                     with m.If(lbd != 63):
                         m.d.sync += lbd.eq(lbd + 1)
                 m.d.sync += [mi.eq(mi + 1), mj.eq(mj + 1), hq_r.eq(lpos(an_base, mi + 1))]
@@ -822,21 +821,21 @@ class Solver(Elaboratable):
                     go("BU1")
             with m.Case(S["BU1"]):
                 bvar = Mux(sorted_, sbr.data[:VB], anr.data)
-                wr(sw_, bvar, 0)
-                m.d.comb += [pr.addr.eq(bvar), nr.addr.eq(bvar)]
+                m.d.comb += [pr.addr.eq(bvar), nr.addr.eq(bvar), vr.addr.eq(bvar)]
                 m.d.sync += bv.eq(bvar)
-                with m.If(bvar == last):
+                go("BU2")
+            with m.Case(S["BU2"]):
+                wr(vw, bv, vr.data & ~SEEN)      # clear seen
+                with m.If(bv == last):
                     m.d.sync += bj.eq(bj + 1)
                     go("BU0")
                 with m.Else():
-                    go("BU2")
-            with m.Case(S["BU2"]):
-                with m.If(pr.data != 0):
-                    wr(nw, pr.data, nr.data)
-                with m.Else():
-                    m.d.sync += first.eq(nr.data)
-                wr(pw, nr.data, pr.data)
-                go("BU3")
+                    with m.If(pr.data != 0):
+                        wr(nw, pr.data, nr.data)
+                    with m.Else():
+                        m.d.sync += first.eq(nr.data)
+                    wr(pw, nr.data, pr.data)
+                    go("BU3")
             with m.Case(S["BU3"]):
                 wr(pw, bv, last)
                 wr(nw, bv, 0)

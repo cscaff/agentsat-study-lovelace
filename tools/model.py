@@ -245,7 +245,7 @@ class Model:
         maxlvl = 0
         maxpos = 1
         lbd = 1
-        stampid = self.conflicts & 0xFFFF
+        stampid = self.conflicts & 0x1FF
         pathC = 0
         idx = len(self.trail) - 1
         pv = 0

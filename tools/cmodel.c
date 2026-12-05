@@ -129,7 +129,7 @@ static void backtrack(int lvl) {
 
 static void analyze(int confl) {
     int an = freep + 2, lp = an + 2, nlearn = 1, maxlvl = 0, maxpos = 1, lbd = 1;
-    int stampid = conflicts & 0xFFFF, pathC = 0, idx = tlen - 1, pv = 0, c = confl, p = 0, na = 0;
+    int stampid = conflicts & 0x1FF, pathC = 0, idx = tlen - 1, pv = 0, c = confl, p = 0, na = 0;
     for (;;) {
         if (c >= lstart) arena[c - 1] = 1;
         int k = c + 2;
