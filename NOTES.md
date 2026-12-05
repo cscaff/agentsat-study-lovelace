@@ -185,3 +185,29 @@ Solved at 200 s for walk-RNG seeds 0/1/2 (SEED env in cmodel):
    009 034 035 036 047 049 052 058 059 061 062 066 083 102 7c20 e234.
 HW: nred counter; walk when (nred & (K-1)) == 0. SoC pnr 78.9 MHz at 75 target (met; margin
 smaller than the earlier 85 run, which is pnr noise).
+
+### Round 9 (hw): capacity without more BRAM
+- Denser layouts don't help enough. Arena words needed by the original clauses:
+
+  | Instance | Current layout | 3 lits/word (or fully bit-packed) |
+  |---|---|---|
+  | 100 | 16.6K | 11.0K |
+  | 195 | 18.8K | 16.1K |
+  | 196 | 20.8K | 17.5K |
+
+  196 has 4315 binary clauses, and every clause still needs its next-pointer word.
+  So with 16K words a dense layout only unlocks 100 (+1), at the price of a large rewrite. Not done.
+- Non-power-of-2 arena: solver.py now has an ADEPTH parameter.
+  AW=15, ADEPTH=24576 costs 48 arena BRAM (+16 vs 32).
+  Fuzz with non-power-of-2 depths passes.
+  SoC pnr of that build: 79.5 MHz at the 75 target (met), ~9.6k LUT, 68 BRAM.
+- C model at 75 MHz, 200 s, all 70 public instances, walk seeds 0/1/2:
+
+  | Arena | Solved per seed | Average |
+  |---|---|---|
+  | 16K (current) | 16/13/15 | 14.7 |
+  | 24K | 15/15/17 | 15.7 |
+  | 32K (seed 0 only) | adds 195 (25 s) | – |
+
+  At 24K, 100 (0 s) and 196 (0 s) are always gained. 195 needs the walk space that 32K gives.
+- Defaults are left at AW=14 / ADEPTH=16384. To build the 24K variant, set AW=15 and ADEPTH=24576 in solver.py.

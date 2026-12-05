@@ -23,7 +23,8 @@ from amaranth.lib.memory import Memory
 
 # Build parameters (tools/model.py must be run with matching values).
 VB = 11          # variable index bits: max_vars = 2**VB - 1 (lead: keep >= 2047)
-AW = 14          # arena word-address bits: 2**AW words of 36 bits
+AW = 14          # arena word-address bits (24K option: AW=15, ADEPTH=24576 -> +16 BRAM)
+ADEPTH = 16384   # arena depth in 36-bit words (32 BRAM); need not be a power of 2
 SW = 18          # VMTF stamp bits
 LUBY_UNIT = 512
 REDUCE_FIRST = 2000
@@ -50,14 +51,15 @@ S = {name: i for i, name in enumerate(STATES)}
 
 class Solver(Elaboratable):
     max_vars = 2 ** VB - 1
-    max_clauses = 2 ** AW
-    max_lits = 2 ** (AW + 1) - 4
+    max_clauses = ADEPTH
+    max_lits = 2 * ADEPTH - 4
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
                  reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP,
-                 mode=MODE, walk_shift=WALK_SHIFT, walk_k=WALK_K):
+                 mode=MODE, walk_shift=WALK_SHIFT, walk_k=WALK_K, adepth=None):
         self.walk_shift = walk_shift
         self.walk_k = walk_k
+        self.adepth = adepth or (ADEPTH if aw == AW else 2 ** aw)
         self.ema = ema
         self.mode = mode
         self.sort_cap = sort_cap
@@ -91,7 +93,7 @@ class Solver(Elaboratable):
         SORT_CAP = self.sort_cap
         SCB = (SORT_CAP - 1).bit_length()
         V = 2 ** VB
-        A = 2 ** AW
+        A = self.adepth
         LW = VB + 1
         PW = AW + 1
         SMAX = 2 ** SW - 1

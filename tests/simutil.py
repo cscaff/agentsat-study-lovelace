@@ -20,8 +20,8 @@ def solver_cls(**kw):
 
     class S(Solver):
         max_vars = 2 ** vb - 1
-        max_clauses = 2 ** aw
-        max_lits = 2 ** (aw + 1) - 4
+        max_clauses = kw.get("adepth", 2 ** aw)
+        max_lits = 2 * kw.get("adepth", 2 ** aw) - 4
 
         def __init__(self):
             super().__init__(**kw)
@@ -29,7 +29,7 @@ def solver_cls(**kw):
 
 
 def model_for(nv, clauses, **kw):
-    return Model(nv, clauses, arena_size=2 * 2 ** kw.get("aw", 9), stamp_bits=kw.get("sw", 18),
+    return Model(nv, clauses, arena_size=2 * kw.get("adepth", 2 ** kw.get("aw", 9)), stamp_bits=kw.get("sw", 18),
                  luby_unit=kw.get("luby_unit", 512), reduce_first=kw.get("reduce_first", 2000),
                  reduce_inc=kw.get("reduce_inc", 300), keep_lbd=kw.get("keep_lbd", 2),
                  sort_cap=kw.get("sort_cap", 256), ema=kw.get("ema", 1),
