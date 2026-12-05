@@ -211,3 +211,4 @@ smaller than the earlier 85 run, which is pnr noise).
 
   At 24K, 100 (0 s) and 196 (0 s) are always gained. 195 needs the walk space that 32K gives.
 - Defaults are left at AW=14 / ADEPTH=16384. To build the 24K variant, set AW=15 and ADEPTH=24576 in solver.py.
+- 2026-12-05 lead: submission-8 (24K arena) scored 15 on the board vs 16 for submission-7 (16K): it gained 100/196 but lost 009/059/e234 to search-path noise. The real board can disagree with the model by ±2 solved. Default is back to 16K (identical to 06858ab). Only adopt a change if it wins across several seeds AND at 1000 s, since the final is held-out at T=1000 s. The LAST submission before the deadline is presumably the final entry, so it must be the best robust build.

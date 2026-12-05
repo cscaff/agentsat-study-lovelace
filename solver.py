@@ -23,8 +23,8 @@ from amaranth.lib.memory import Memory
 
 # Build parameters (tools/model.py must be run with matching values).
 VB = 11          # variable index bits: max_vars = 2**VB - 1 (lead: keep >= 2047)
-AW = 15          # arena word-address bits (24K option: AW=15, ADEPTH=24576 -> +16 BRAM)
-ADEPTH = 24576   # arena depth in 36-bit words (48 BRAM); need not be a power of 2
+AW = 14          # arena word-address bits (24K option: AW=15, ADEPTH=24576 -> +16 BRAM)
+ADEPTH = 16384   # arena depth in 36-bit words (32 BRAM); need not be a power of 2
 SW = 18          # VMTF stamp bits
 LUBY_UNIT = 512
 REDUCE_FIRST = 2000
