@@ -35,9 +35,9 @@ MODE = 5000      # alternate focused (EMA) / stable (Luby) phases; first switch 
 SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
 STATES = """CLEAR LOAD LUNIT1 LEND LDONE LK0 LK1 LK2 LK3 START0 VINIT
-P0 P1 P2 PC1 PC2 SC0 SC1 SC2 F0 F1 F2 F3
+P0 P1 P2 P3 PCA PCB PCC SC0 SC1 SC2 F0 F1 F2 F3
 CF0 AN_CL AN_L1 AN_L2 AN_L3 AN_T0 AN_T1 AN_T2 AN_R AN_FIN
-MN0 MN1 MN2 MN3 MS1 MS2 MK0 MK1 MNEND MG0 MR0 MR1 MR2 MM
+MN0 MN1 MN2 MN3 MN3B MS1 MS2 MK0 MK1 MNEND MG0 MR0 MR1 MR2 MM
 BU0 BU1 BU2 BU3 BU4 RN1 RN2 LN0 LN1 LN2 LN3 LN4 LN5 ASSERT
 D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RL0 RL1 RL2 RL3 RL4 RDONE
 WK0 WCL WPX0 WPX1 IT_RD IT_LAT IT_LIT C_B F_B T_B T_END T_END2 IT_ADV
@@ -328,7 +328,9 @@ class Solver(Elaboratable):
         BEST = 1 << (4 + VB)
         vi_best = vr.data[4 + VB]
         # walk weight memory {lit, weight} for the selected clause (<= 64 literals)
-        _, wmr, wmw = mem("wmem", LW + 16, 64)
+        wmem = Memory(shape=LW + 16, depth=64, init=[], attrs={"ram_style": "distributed"})
+        m.submodules.wmem = wmem
+        wmr, wmw = wmem.read_port(), wmem.write_port()
 
         def lit_false(lit):   # uses vr.data: literal is false
             return vi_asg & (vi_val == lit[0])
@@ -347,13 +349,11 @@ class Solver(Elaboratable):
             go("LK0")
 
         def advance(ptr, addr=True):
-            # move to watch pointer ptr: start reading its literal word now
-            if addr == "hr":
-                m.d.comb += ar_dsel.eq(2)
-            elif addr:
-                m.d.comb += ar_reg.eq(ptr[1:])
-            m.d.sync += [cur.eq(ptr), cw1.eq(ptr[1:] + 1)]
-            go("PC1")   # PC1 handles the end of the list (cur == 0)
+            # move to watch pointer ptr (a register): read its next-pointer word
+            if addr:
+                m.d.comb += ar_reg.eq(ptr[1:] + 1)
+            m.d.sync += cur.eq(ptr)
+            go("PCA")   # PCA handles the end of the list (cur == 0)
 
         def backtrack(target, ret):
             m.d.sync += [bt_target.eq(target), bt_ret.eq(S[ret])]
@@ -387,10 +387,7 @@ class Solver(Elaboratable):
         # arena read address: register-derived part (ar_reg) and BRAM-data
         # sources kept apart so synthesis cannot put adders after BRAM outputs
         ar_reg = Signal(AW)
-        ar_dsel = Signal(2)
-        m.d.comb += ar.addr.eq(Mux(ar_dsel[1], Mux(ar_dsel[0], rr.data, hr.data[1:]),
-                                   Mux(ar_dsel[0], Mux(cur[0], ar.data[18:], ar.data[:18])[1:PW],
-                                       ar_reg)))
+        m.d.comb += ar.addr.eq(ar_reg)
         def xnext_of(x):
             a = Signal(32); b = Signal(32); c2 = Signal(32)
             m.d.comb += [a.eq(x ^ (x << 13)[:32]), b.eq(a ^ (a >> 17)), c2.eq(b ^ (b << 5)[:32])]
@@ -536,39 +533,55 @@ class Solver(Elaboratable):
                 m.d.sync += [fl.eq(tr.data ^ 1), prev.eq(0)]
                 go("P2")
             with m.Case(S["P2"]):
-                advance(hr.data, "hr")
-            with m.Case(S["PC1"]):
-                o = Mux(cur_s, lane_lo, lane_hi)
-                m.d.comb += [vr.addr.eq(var(o[:LW])), ar_reg.eq(cw1),
-                             tr.addr.eq(qhead + 1)]
-                m.d.sync += [oth.eq(o[:LW]), lk_end.eq(lane_hi[16])]  # lk_end: len==2
+                m.d.sync += cur.eq(hr.data)
+                go("P3")
+            with m.Case(S["P3"]):
+                advance(cur)
+            # BCP visit, all arena addresses from registers:
+            #   PCA: next-pointer word of cur arrives -> nxt; read cur's literal word
+            #   PCB: literal word arrives -> read vinfo(other); speculatively read
+            #        the next-pointer word of nxt
+            #   PCC: decide cur; if satisfied (or binary unit) move on to nxt whose
+            #        next-pointer word is arriving now (2 cycles per visit)
+            with m.Case(S["PCA"]):
+                m.d.comb += ar_reg.eq(cur_w)
+                m.d.sync += nxt.eq(Mux(cur_s, lane_hi, lane_lo)[:PW])
                 with m.If(cur == 0):
                     m.d.sync += qhead.eq(qhead + 1)
                     go("P0")
                 with m.Else():
-                    go("PC2")
-            with m.Case(S["PC2"]):
-                nv = Mux(cur_s, lane_hi, lane_lo)[:PW]
-                m.d.sync += [nxt.eq(nv), oth_false.eq(lit_false(oth))]
-                m.d.sync += [hk.eq(Cat(C(0, 1), cur_w) + 4), hkw2.eq(cur_w + 3)]
-                # speculatively read the next watch's literal word (timing:
-                # the arena address must not depend on vinfo data)
-                m.d.comb += ar_dsel.eq(1)
+                    go("PCB")
+            with m.Case(S["PCB"]):
+                o = Mux(cur_s, lane_lo, lane_hi)
+                m.d.comb += [vr.addr.eq(var(o[:LW])), ar_reg.eq(nxt[1:] + 1)]
+                m.d.sync += [oth.eq(o[:LW]), lk_end.eq(lane_hi[16])]  # lk_end: len==2
+                go("PCC")
+            with m.Case(S["PCC"]):
+                nv2 = Mux(nxt[0], lane_hi, lane_lo)[:PW]
+                m.d.sync += [oth_false.eq(lit_false(oth)),
+                             hk.eq(Cat(C(0, 1), cur_w) + 4), hkw2.eq(cur_w + 3)]
+                m.d.comb += ar_reg.eq(nxt[1:])   # speculative: lits word of nxt
+                adv = Signal()
                 with m.If(lit_true(oth)):
-                    m.d.sync += prev.eq(cur)
-                    advance(nv, False)
+                    m.d.comb += adv.eq(1)
                 with m.Elif(lk_end):   # binary clause: no replacement possible
                     with m.If(lit_false(oth)):
                         m.d.sync += confl.eq(cur_w)
                         go("CF0")
                     with m.Else():
                         assign(oth, dl, cur_w)
-                        m.d.sync += prev.eq(cur)
-                        advance(nv, False)
+                        m.d.comb += adv.eq(1)
                 with m.Else():
                     go("SC0")
+                with m.If(adv):
+                    m.d.sync += [prev.eq(cur), cur.eq(nxt), nxt.eq(nv2)]
+                    with m.If(nxt == 0):
+                        m.d.sync += qhead.eq(qhead + 1)
+                        go("P0")
+                    with m.Else():
+                        go("PCB")
             with m.Case(S["SC0"]):
-                m.d.comb += ar_reg.eq(hk[1:])
+                m.d.comb += ar_reg.eq(hk[1:])      # word cur_w+2: literals 2,3
                 go("SC1")
             with m.Case(S["SC1"]):
                 x = Mux(hk[0], lane_hi, lane_lo)
@@ -582,7 +595,7 @@ class Solver(Elaboratable):
                 m.d.comb += hk1.eq(hk + 1)
                 x = Mux(hk1[0], lane_hi, lane_lo)
                 m.d.comb += [vr.addr.eq(var(x[:LW])),
-                             ar_reg.eq(Mux(lk_end, nxt[1:], hkw2))]
+                             ar_reg.eq(Mux(lk_end, nxt[1:] + 1, hkw2))]
                 with m.If(~lit_false(lk)):
                     go("F0")
                 with m.Elif(lk_end):
@@ -788,11 +801,13 @@ class Solver(Elaboratable):
                 go("MN3")
             with m.Case(S["MN3"]):
                 m.d.sync += [mqlvl.eq(vi_lvl), hk.eq(Cat(C(0, 1), rr.data)), mr.eq(rr.data)]
-                m.d.comb += ar_dsel.eq(3)
                 with m.If(rr.data == 0):
                     go("MK0")
                 with m.Else():
-                    go("MS1")
+                    go("MN3B")
+            with m.Case(S["MN3B"]):
+                m.d.comb += ar_reg.eq(mr)
+                go("MS1")
             with m.Case(S["MS1"]):
                 x = Mux(hk[0], lane_hi, lane_lo)
                 m.d.comb += [vr.addr.eq(var(x[:LW])),

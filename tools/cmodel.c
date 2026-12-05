@@ -62,7 +62,7 @@ static void load_clause(int *lits, int len) {
 static int propagate(void) {
     while (qhead < tlen) {
         int p = trail[qhead], fl = p ^ 1;
-        cyc += 4;
+        cyc += 5;
         u32 prev = 0, cur = heads[fl];
         while (cur) {
             int a = cur >> 1, w = cur & 1;
@@ -87,7 +87,7 @@ static int propagate(void) {
                 arena[a + 2 + k] = fl | (wk & END);
                 if (prev == 0) heads[fl] = nx; else arena[(prev >> 1) + (prev & 1)] = nx;
                 arena[a + w] = heads[l]; heads[l] = cur;
-                cyc += 4;
+                cyc += 5;   /* move + re-entry via the next-pointer read */
                 cur = nx;
             } else if (vo == -1) {
                 return a;

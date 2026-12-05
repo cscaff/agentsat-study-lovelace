@@ -158,3 +158,16 @@ C model (75 MHz basis), 48 fitting public instances:
 - 200 s: 13 solved (base 12).
 - 1000 s: 15 solved (base 13): 034 035 036 047 049 052 058 059 061 062 066 083 102 7c20 e234.
 Ideas: recover Fmax (pipeline the arena read-data mux / BCP advance) to get back to 75+ MHz.
+
+### Round 7 (hw): clock back to 75 MHz, wmem in LUTs
+- BCP visit re-pipelined (states PCA/PCB/PCC): the arena read address now comes ONLY from
+  registers (ar.addr = ar_reg). There are no BRAM-data -> BRAM-address paths left.
+  - Order: next-pointer word first, then the literal word.
+  - The next-pointer word of nxt is read speculatively, so satisfied visits still take 2 cycles.
+  - Cost: +1 cycle per propagated literal (P3) and +1 per watch move. C model: about +3% cycles.
+- The walk weight memory has attrs ram_style=distributed, so it is now LUTRAM (BRAM 53 -> 52).
+- SoC pnr: Fmax 85.2 MHz at the 75 target, timing met -> clock_hz 75 MHz.
+  Resources: ~9.2k LUT, 2.6k FF, 52 BRAM, 0 DSP (SoC subtracted).
+- C model at 75 MHz / 200 s, 48 fitting instances: 13 solved:
+  034 035 047 049 052 058 059 061 062 066 083 102 7c20.
+- Tests: pytest (incl. walk-heavy) and 3 fuzz configs with walks all pass.

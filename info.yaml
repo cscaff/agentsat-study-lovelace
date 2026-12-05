@@ -6,7 +6,7 @@ project:
   author: "Team Lovelace"
   description: "Sequential CDCL: 2WL watch lists threaded through a BRAM clause arena, 1UIP, VMTF, Luby restarts, LBD-based clause reduction."
   language: amaranth          # amaranth | verilog
-  clock_hz: 65000000          # design clock (PLL 650/10). walk build: SoC pnr Fmax 64-75 MHz at 75 target
+  clock_hz: 75000000          # design clock (PLL 600/8). SoC pnr Fmax 85.2 MHz at 75 target (registered-address BCP)
   # include_dirs: []          # Verilog only: relative include directories
 
   disclosure:
