@@ -1,4 +1,4 @@
 # Submission log
 (time, tag, commit, what changed, result)
 - 2026-12-04T18:36:55Z submission-1 commit 9b83874: first CDCL (2WL arena 16K, VMTF, Luby, LBD reduce), 87.5 MHz, ~4.9k LUT/1.5k FF/53 BRAM. Model est. 10 solved. Result: 10 solved (9 SAT,1 UNSAT), PAR-2 345.4, chip_share 0.0847, score 374.7, rank 1 of 2, reproducible
-- 2026-12-04T22:40:37Z submission-2 commit 2016bdd: v2 (clause minimization, EMA restarts, sorted VMTF bumps, faster BCP), 70 MHz, ~6.4k LUT/1.8k FF/54 BRAM. Model est. 12 solved. Result: pending
+- 2026-12-04T22:40:37Z submission-2 commit 2016bdd: v2 (clause minimization, EMA restarts, sorted VMTF bumps, faster BCP), 70 MHz, ~6.4k LUT/1.8k FF/54 BRAM. Model est. 12 solved. Result: 12 solved, PAR-2 338.8, chip 0.0904, score 369.4, rank 1 of 3 (achieved clock 69.6 MHz)
