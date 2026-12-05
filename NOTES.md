@@ -116,3 +116,19 @@ Reference points: minisat fails 018/036/5457/009 at 5M conflicts; glucose solves
 tools/probsat.c (SLS, test only) solves 034 (0.9M flips) and 035 (51M flips) but not 036 and others.
 A hardware SLS would need occurrence lists (about an extra arena of BRAM), so it was not pursued.
 Remaining ideas: glucose-style recursive minimization plus restart blocking; inprocessing (vivification) of learned clauses.
+
+### Round 5 (hw): walk rephasing — clear win in the C model
+WALK=10 in tools/cmodel.c runs a probSAT walk at every periodic reduce.
+- Walk setup: original clauses only, starting from the saved phases. Cycle budget = 10% of the cycles since the last walk.
+- Cycle-cost model: build ~2/literal; per flip ~3 + scan of the occurrence lists of the candidate literals + 2 per occurrence update.
+- Space check: the walk is skipped unless the free arena holds L + 2m + 2n + 2 halfwords.
+- The best (fewest-unsat) assignment found by the walk becomes the saved phases.
+Results on the 48 fitting public instances (base = current HW algorithm):
+- 200 s:  base 12 solved, WALK=10 14 (adds 034 035 036; e234 moves to 531 s), WALK=4 13.
+- 1000 s: base 13, WALK=10 16 (009 034 035 036 047 049 052 058 059 061 062 066 083 102 7c20 e234).
+- No wrong answers; the only UNSAT is 083.
+RECMIN=1 + BLOCK=1 (glucose recursive minimization + restart blocking) was worse: 11 at 200 s.
+HW port plan: walk states using the free arena for occurrence lists (literal-indexed offsets kept
+in the heads memory after it is cleared at reduce), per-clause true counts and the unsat list.
+Add a 64-entry break-weight table, an LFSR (seeded on abort), and a multiplier for random selection.
+After the walk, rebuild the watches (reduce already does this).
