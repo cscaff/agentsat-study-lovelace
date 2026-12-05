@@ -76,3 +76,13 @@ bigger arena (AW=15, +32 BRAM), dense 3-lits/word layout, registered BRAM output
 - Final round T=1000 s: an instance solved in 200-1000 s counts there. Long-run robustness matters
   (no counter overflows, arena reduce must keep working for 1000 s at our clock).
 - Budget target: <= ~$4/h average. Teammates work in capped rounds, then stop.
+
+### Long-run (T=1000 s) counter check (hw, by inspection of widths)
+At 75 MHz, 1000 s = 7.5e10 cycles, which is at most ~1e8 conflicts (>= ~700 cycles/conflict).
+- conflicts, since, next_reduce, red_int, mode_len, next_switch: 32-bit, all well below 2^32.
+  mode_len doubles from 5000, so it stays < 2^32 for 19 switches, i.e. 5e9 conflicts.
+- VMTF stamps (18-bit): renumbered when they reach SMAX. Tested in the fuzz runs with sw=8/9.
+- levstamp (16-bit LBD stamp) wraps; the only effect is a rare LBD miscount, which is heuristic only.
+- EMA accumulators: signed 26-bit, value <= 63<<16 < 2^22.
+- Luby lu/lv: 20-bit, reset at each stable-phase start. rlimit = lv*512 < 2^29.
+- Emergency reduce levels guarantee progress when the arena is full (drop-all-learned level).
