@@ -86,3 +86,15 @@ At 75 MHz, 1000 s = 7.5e10 cycles, which is at most ~1e8 conflicts (>= ~700 cycl
 - EMA accumulators: signed 26-bit, value <= 63<<16 < 2^22.
 - Luby lu/lv: 20-bit, reset at each stable-phase start. rlimit = lv*512 < 2^29.
 - Emergency reduce levels guarantee progress when the arena is full (drop-all-learned level).
+
+### Round 3 (hw, 2026-12-05)
+- BRAM 54 -> 52 (commit "BRAM -2"): the seen bit is now inside vinfo, and the LBD level stamp is 9 bits.
+  SoC pnr: 89.2 MHz at the 75 MHz target.
+  Why 20 per-variable BRAMs remain: each 2048-deep memory costs ceil(width/9) BRAMs.
+  heads 4096x15=4, vinfo 15b=2, reason 14b=2, levstamp 9b=1, trail 12b=2, prev 11b=2,
+  next 11b=2, stamp 18b=2, analyzed 11b=2, sortbuf 512x29=1.
+  Further cuts need more cycles or more complexity, for about 1 BRAM each:
+  packing prev+next (needs read-modify-write in bump), or dropping the analyzed list (needs epoch-based seen).
+- Reduce-parameter sweep on the 48 public instances that fit (C model, 70 MHz, 200 s), varying reduce first/inc and keep_lbd:
+  2000/300/2 (current) 12 solved; 1000/200/2 10; 4000/600/2 11; 2000/300/3 12.
+  The current settings are kept. Differences of +-1 solved instance are run-to-run noise.
