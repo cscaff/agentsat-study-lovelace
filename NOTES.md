@@ -132,3 +132,29 @@ HW port plan: walk states using the free arena for occurrence lists (literal-ind
 in the heads memory after it is cleared at reduce), per-clause true counts and the unsat list.
 Add a 64-entry break-weight table, an LFSR (seeded on abort), and a multiplier for random selection.
 After the walk, rebuild the watches (reduce already does this).
+
+### Round 6 (hw): walk (probSAT rephasing) ported to HW — commit below
+Algorithm (solver.py states WK0..WE1; tools/model.py walk(); cmodel WALK2=8):
+- Trigger: every periodic reduce (rlevel 0), after the reduce.
+- Tick budget = (conflicts since last walk) << WALK_SHIFT(8). One tick = one occurrence-list entry visited.
+- Skipped if the free arena has < ((ol_lits + ol_cls) >> 1) + 4 words; ol_* are counted at load.
+- Free arena holds the occurrence lists (built by count / prefix-sum / fill passes, offsets kept in
+  heads[]) and the unsat list. Each original clause's next-pointer word holds {wh, true-count}.
+- Walk assignment = vinfo phase bit; best = new vinfo BEST bit. Start from saved phases
+  (value for level-0 assigned vars).
+- probSAT step:
+  - Clause: uniform choice from the unsat list by rejection sampling on xorshift32 & mask.
+  - Literal: break counts (cap 63) give weights from a 64-entry table ~ (0.9+b)^-2.06.
+  - Choice: th = (r16*sum)>>16 by a 16-step shift-add (no DSP); pick the first literal with cumulative weight > th.
+    Only the first 64 literals of a clause are considered.
+- End: phase := best, then a keep-all reduce (rlevel 3) relinks every watch.
+- xorshift seed 0x12345678 is set at START. All walk state is rebuilt per walk and abort-safe.
+- Literal order inside clauses = current arena order (watch moves permute it): the model reads the arena.
+Tests: pytest (incl. test_walk_heavy: frequent walks, HW = model = pysat), fuzz with walks.
+Resources (SoC-subtracted): ~9.2k LUT, 2.7k FF, 53 BRAM (+1: wmem 64x28), 0 DSP.
+Timing: Fmax 64-75 MHz at a 75 target (the bigger design has longer arena-data->address routing),
+73.3 MHz at a 65 target -> clock_hz 65 MHz.
+C model (75 MHz basis), 48 fitting public instances:
+- 200 s: 13 solved (base 12).
+- 1000 s: 15 solved (base 13): 034 035 036 047 049 052 058 059 061 062 066 083 102 7c20 e234.
+Ideas: recover Fmax (pipeline the arena read-data mux / BCP advance) to get back to 75+ MHz.

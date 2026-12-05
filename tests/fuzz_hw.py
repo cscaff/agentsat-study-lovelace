@@ -31,10 +31,12 @@ async def body(ctx, dut, res):
 t = time.time()
 res = run(body, **kw)
 cnt = {}
+walks = 0
 for i, (n, cls) in enumerate(insts):
     r = res[i]
     md = model_for(n, cls, **kw)
     mr = md.solve()
+    walks += getattr(md, 'walks', 0)
     if any(len(c) == 0 for c in cls): ref = 'UNSAT'
     else:
         with PS(name='minisat22', bootstrap_with=cls) as s: ref = 'SAT' if s.solve() else 'UNSAT'
@@ -45,4 +47,4 @@ for i, (n, cls) in enumerate(insts):
     if ref == 'SAT' and r['result'] == 'SAT':
         assert check(cls, r['model']), (i, 'bad model')
     cnt[r['result']] = cnt.get(r['result'], 0) + 1
-print('ok', cnt, 'cycles', sum(res[i]['cycles'] for i in res), f'{time.time()-t:.0f}s')
+print('ok', cnt, 'walks', walks, 'cycles', sum(res[i]['cycles'] for i in res), f'{time.time()-t:.0f}s')

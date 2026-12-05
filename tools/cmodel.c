@@ -156,6 +156,7 @@ static int redundant(int v0, unsigned levmask) {
     return 1;
 }
 /* original-clause occurrence lists (built once in C; HW would rebuild per walk, charged in cycles) */
+static int *cbase;
 static int m0, *cstart, *clen, *clits, *ostart, *occl, Ltot;
 static unsigned long long wrs = 88172645463325252ULL;
 static unsigned wrnd(void) { wrs ^= wrs << 13; wrs ^= wrs >> 7; wrs ^= wrs << 17; return (unsigned)(wrs >> 11); }
@@ -196,6 +197,59 @@ static void walk(i64 budget_cyc) {
     }
     for (int x = 1; x <= n; x++) phase[x] = best[x];
     cyc += n;
+}
+
+/* walk2: the hardware walk algorithm (deterministic, tick-budgeted) */
+static int walk2; static i64 last_walk_conf; static u32 xs;
+static u32 xnext(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
+static int wtab[64];
+static int walk_hw(void) {
+    i64 limit = (conflicts - last_walk_conf) << walk2;
+    last_walk_conf = conflicts;
+    if ((A >> 1) - (freep >> 1) < ((Ltot + m0) >> 1) + 4) { walk_skipped++; return 0; }
+    walks++;
+    static int *tc, *unsat, *wh, *wv, *bestv;
+    if (!tc) { tc = malloc(4 * (m0 + 1)); unsat = malloc(4 * (m0 + 1)); wh = malloc(4 * (m0 + 1));
+               wv = malloc(4 * (n + 1)); bestv = malloc(4 * (n + 1)); }
+    cyc += 8 * (i64)Ltot + 4 * (i64)n + 2 * m0;          /* clear/count/prefix/fill/counts + best init */
+    for (int v = 1; v <= n; v++) { wv[v] = val[v] ? value[v] : phase[v]; bestv[v] = wv[v]; }
+    for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) clits[cstart[j] + i] = arena[cbase[j] + 2 + i] & LITMASK;
+    /* occurrence lists depend only on clause membership, not on literal order: unchanged */
+    int nu = 0;
+    for (int j = 0; j < m0; j++) { tc[j] = 0; for (int i = 0; i < clen[j]; i++) { int l = clits[cstart[j] + i]; if ((l & 1) != wv[l >> 1]) tc[j]++; }
+        if (!tc[j]) { wh[j] = nu; unsat[nu++] = j; } }
+    int bestnu = nu; i64 ticks = 0;
+    while (nu && ticks < limit) {
+        int mask = nu - 1; mask |= mask >> 1; mask |= mask >> 2; mask |= mask >> 4; mask |= mask >> 8; mask |= mask >> 16;
+        int j;
+        for (;;) { j = xnext() & mask; cyc += 1; if (j < nu) break; }
+        j = unsat[j];
+        int k = clen[j] < 64 ? clen[j] : 64; int w[64]; u32 sum = 0;
+        cyc += 4;
+        for (int i = 0; i < k; i++) {
+            int l = clits[cstart[j] + i], t = l ^ 1, b = 0;
+            for (int o = ostart[t]; o < ostart[t + 1]; o++) if (tc[occl[o]] == 1) b++;
+            ticks += ostart[t + 1] - ostart[t];
+            cyc += 4 + 2 * (ostart[t + 1] - ostart[t]);
+            w[i] = wtab[b < 63 ? b : 63]; sum += w[i];
+        }
+        u32 th = (u32)(((unsigned long long)(xnext() & 0xFFFF) * sum) >> 16);
+        cyc += 18;
+        int sI = 0; u32 cum = 0;
+        for (sI = 0; sI < k; sI++) { cum += w[sI]; cyc += 1; if (cum > th) break; }
+        int l = clits[cstart[j] + sI], t = l ^ 1, v = l >> 1;
+        wv[v] ^= 1; walkflips++;
+        for (int o = ostart[l]; o < ostart[l + 1]; o++) { int q = occl[o]; cyc += 3;
+            if (tc[q]++ == 0) { int last2 = unsat[nu - 1]; unsat[wh[q]] = last2; wh[last2] = wh[q]; nu--; cyc += 3; } }
+        for (int o = ostart[t]; o < ostart[t + 1]; o++) { int q = occl[o]; cyc += 3;
+            if (--tc[q] == 0) { unsat[nu] = q; wh[q] = nu; nu++; cyc += 2; } }
+        ticks += (ostart[l + 1] - ostart[l]) + (ostart[t + 1] - ostart[t]);
+        cyc += 4;
+        if (nu < bestnu) { bestnu = nu; for (int x = 1; x <= n; x++) bestv[x] = wv[x]; cyc += n; }
+    }
+    for (int x = 1; x <= n; x++) phase[x] = bestv[x];
+    cyc += n;
+    return 1;
 }
 
 static void analyze(int confl) {
@@ -310,7 +364,7 @@ static void reduce(int lvl) {
         int lbd = arena[s], used = arena[s + 1], k = s + 5;
         while (!(arena[k] & END)) k++;
         int ln = (k - s + 2) & ~1;
-        int keep = (lvl == 0 && used) || (lvl < 2 && lbd <= keep_lbd);
+        int keep = (lvl == 0 && used) || (lvl < 2 && lbd <= keep_lbd) || lvl == 3;
         if (redpol && lvl == 0) {
             int good = lbd < T || (lbd == T && quota-- > 0);
             keep = (lbd <= keep_lbd) || good || (redpol == 2 && used);
@@ -318,7 +372,7 @@ static void reduce(int lvl) {
         cyc += ln + 2;
         if (keep) {
             if (d != s) { memmove(&arena[d], &arena[s], ln * sizeof(u32)); cyc += ln; }
-            arena[d + 1] = 0;
+            if (lvl != 3) arena[d + 1] = 0;
             link_(d + 2, arena[d + 4] & LITMASK, arena[d + 5] & LITMASK);
             cyc += 4;
             d += ln;
@@ -373,7 +427,7 @@ int main(int argc, char **argv) {
             if (e == s) break;
             s = e;
             if (x == 0) {
-                if (len >= 2) { cstart = realloc(cstart, 4 * (m0 + 1)); clen = realloc(clen, 4 * (m0 + 1));
+                if (len >= 2 && freep + 2 + len <= A) { cbase = realloc(cbase, 4 * (m0 + 1)); cbase[m0] = freep; cstart = realloc(cstart, 4 * (m0 + 1)); clen = realloc(clen, 4 * (m0 + 1));
                     clits = realloc(clits, 4 * (Ltot + len)); cstart[m0] = Ltot; clen[m0] = len;
                     for (int i = 0; i < len; i++) clits[Ltot + i] = lits[i]; Ltot += len; m0++; }
                 load_clause(lits, len); len = 0; }
@@ -395,6 +449,9 @@ int main(int argc, char **argv) {
     if (getenv("RMIN")) rmin = atoi(getenv("RMIN"));
     recmin = getenv("RECMIN") ? atoi(getenv("RECMIN")) : 0;
     block = getenv("BLOCK") ? atoi(getenv("BLOCK")) : 0;
+    walk2 = getenv("WALK2") ? atoi(getenv("WALK2")) : 0;
+    xs = 0x12345678u;
+    for (int b = 0; b < 64; b++) { double x = pow(0.9 + b, -2.06) / pow(0.9, -2.06) * 65535.0; wtab[b] = x < 1 ? 1 : (int)x; }
     walkpct = getenv("WALK") ? atoi(getenv("WALK")) : 0;
     mark = calloc(n + 1, 1); mstack = malloc(4 * (n + 1)); toclear = malloc(4 * (n + 1));
     redpol = getenv("REDPOL") ? atoi(getenv("REDPOL")) : 0;
@@ -448,6 +505,7 @@ int main(int argc, char **argv) {
             backtrack(0);
             if (target == 1) best_trail = 0;
             if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; emerg = 0; reduce(0);
+                if (walk2 && walk_hw()) reduce(3);   /* walk clobbers watches: relink all (keep all) */
                 if (walkpct) { walk((cyc - last_walk_cyc) * walkpct / 100); last_walk_cyc = cyc; } }
             continue;
         }
@@ -467,7 +525,7 @@ int main(int argc, char **argv) {
         dl++; decisions++;
         assign(2 * v + (1 - ((target && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
     }
-    if (walkpct) fprintf(stderr, "walks %lld skipped %lld flips %lld\n", walks, walk_skipped, walkflips);
+    if (walkpct || walk2) fprintf(stderr, "walks %lld skipped %lld flips %lld\n", walks, walk_skipped, walkflips);
     if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,
            decisions, cyc, conflicts ? cyc / conflicts : 0, restarts, reduces,

@@ -17,7 +17,7 @@ Algorithm (mirrored exactly by tools/model.py, the golden model):
   literal = 2*var + negative.
 """
 
-from amaranth import Elaboratable, Module, Signal, signed, Cat, Mux, Const, C
+from amaranth import Elaboratable, Module, Signal, signed, Cat, Mux, Const, C, Array
 from amaranth.lib.memory import Memory
 
 
@@ -30,6 +30,7 @@ REDUCE_FIRST = 2000
 REDUCE_INC = 300
 KEEP_LBD = 2
 EMA = True       # glucose-style EMA restarts (else Luby)
+WALK_SHIFT = 8   # probSAT walk at periodic reduces, budget (conflicts since last walk) << 8 ticks; 0 = off
 MODE = 5000      # alternate focused (EMA) / stable (Luby) phases; first switch after MODE conflicts
 SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
@@ -39,6 +40,9 @@ CF0 AN_CL AN_L1 AN_L2 AN_L3 AN_T0 AN_T1 AN_T2 AN_R AN_FIN
 MN0 MN1 MN2 MN3 MS1 MS2 MK0 MK1 MNEND MG0 MR0 MR1 MR2 MM
 BU0 BU1 BU2 BU3 BU4 RN1 RN2 LN0 LN1 LN2 LN3 LN4 LN5 ASSERT
 D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RL0 RL1 RL2 RL3 RL4 RDONE
+WK0 WCL WPX0 WPX1 IT_RD IT_LAT IT_LIT C_B F_B T_B T_END T_END2 IT_ADV
+BI0 BI1 FS0 FS1 FS1B FS2R FS2 FS3 FS4 FS5 FS5B FS6 FS7 FMUL FPK0 FPK1
+FL0 FL1 FR0 FR1 FR2 FO0 FO0B FO1 FO2 FI3 FI4 FD3 FD4 FB WE0 WE1
 DONE REJECT HALT""".split()
 S = {name: i for i, name in enumerate(STATES)}
 
@@ -50,7 +54,8 @@ class Solver(Elaboratable):
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
                  reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP,
-                 mode=MODE):
+                 mode=MODE, walk_shift=WALK_SHIFT):
+        self.walk_shift = walk_shift
         self.ema = ema
         self.mode = mode
         self.sort_cap = sort_cap
@@ -100,7 +105,7 @@ class Solver(Elaboratable):
         ar = arena.read_port()
         aw_ = arena.write_port(granularity=18)
         _, hr, hw = mem("heads", PW, 2 * V)
-        _, vr, vw = mem("vinfo", VB + 4, V)      # {seen, lvl, phase, val, asg}
+        _, vr, vw = mem("vinfo", VB + 5, V)      # {best, seen, lvl, phase, val, asg}
         _, rr, rw = mem("reason", AW, V)
         _, lr, lw = mem("levstamp", 9, V)      # LBD level stamps (conflicts mod 512)
         _, tr, tw = mem("trail", LW, V)
@@ -205,6 +210,50 @@ class Solver(Elaboratable):
         mode_len = Signal(32)
         next_switch = Signal(32)
         mr = Signal(AW)
+        # ---- walk state
+        ol_lits = Signal(AW + 2)
+        ol_cls = Signal(AW + 1)
+        xs = Signal(32)
+        last_wc = Signal(32)
+        wlimit = Signal(40)
+        ticks = Signal(40)
+        wb = Signal(AW + 2)        # halfword base of occurrence lists
+        ub = Signal(AW + 2)        # halfword base of unsat list
+        wpass = Signal(2)          # 0 count, 1 fill, 2 true-counts
+        it_c = Signal(AW + 1)
+        it_w = Signal(AW + 1)
+        it_first = Signal()
+        it_lane = Signal()
+        it_d = Signal(36)
+        pl = Signal(LW)
+        pend = Signal()
+        wi = Signal(VB + 2)
+        wsum = Signal(AW + 2)
+        tcnt = Signal(18)
+        nu = Signal(AW + 1)
+        bestnu = Signal(AW + 1)
+        r_used = Signal()
+        fq = Signal(AW)            # clause count-word address (unsat entry)
+        fw = Signal(AW + 1)
+        flane = Signal()
+        ffirst = Signal()
+        fwd = Signal(36)
+        fk = Signal(6)
+        fsum = Signal(24)
+        os_ = Signal(AW + 2)
+        oe = Signal(AW + 2)
+        oa = Signal(AW + 2)        # halfword address of current occurrence entry
+        bcnt = Signal(6)
+        flit = Signal(LW)
+        fend = Signal()
+        r16 = Signal(16)
+        acc = Signal(40)
+        mbit = Signal(5)
+        th = Signal(24)
+        cum = Signal(24)
+        whq = Signal(AW + 1)
+        qcnt = Signal(18)
+        wdir = Signal()            # 0: occurrences of the new true literal, 1: of the new false one
         # precomputed arena read addresses (registers only feed ar.addr: keeps
         # adders out of the BRAM-data -> BRAM-address paths)
         cw1 = Signal(AW)
@@ -238,7 +287,7 @@ class Solver(Elaboratable):
         rlevel = Signal(2)
         emerg = Signal(2)
 
-        self.dbg = dict(s_ia=s_ia, s_ib=s_ib, s_ea=s_ea, s_eb=s_eb, s_o=s_o, sw_w=sw_w, s_lo=s_lo, s_ha=s_ha, s_hb=s_hb, sbra=sbr.addr, sbrd=sbr.data, bv=bv, s_src=s_src, sorted_=sorted_, mq=mq, mi=mi, mj=mj, hk=hk, xl=xl, dl=dl, tlen=tlen, free=free, lbd=lbd, nlearn=nlearn, acnt=acnt,
+        self.dbg = dict(nu=nu, bestnu=bestnu, ticks=ticks, xs=xs, wlimit=wlimit, ol_lits=ol_lits, ol_cls=ol_cls, fq=fq, flit=flit, th=th, fsum=fsum, s_ia=s_ia, s_ib=s_ib, s_ea=s_ea, s_eb=s_eb, s_o=s_o, sw_w=sw_w, s_lo=s_lo, s_ha=s_ha, s_hb=s_hb, sbra=sbr.addr, sbrd=sbr.data, bv=bv, s_src=s_src, sorted_=sorted_, mq=mq, mi=mi, mj=mj, hk=hk, xl=xl, dl=dl, tlen=tlen, free=free, lbd=lbd, nlearn=nlearn, acnt=acnt,
                         maxlvl=maxlvl, uip=uip, since=since, ema_fast=ema_fast, ema_slow=ema_slow)
 
         # ------------------------------------------------------------ helpers
@@ -276,6 +325,10 @@ class Solver(Elaboratable):
         vi_lvl = vr.data[3:3 + VB]
         vi_seen = vr.data[3 + VB]
         SEEN = 1 << (3 + VB)
+        BEST = 1 << (4 + VB)
+        vi_best = vr.data[4 + VB]
+        # walk weight memory {lit, weight} for the selected clause (<= 64 literals)
+        _, wmr, wmw = mem("wmem", LW + 16, 64)
 
         def lit_false(lit):   # uses vr.data: literal is false
             return vi_asg & (vi_val == lit[0])
@@ -338,6 +391,15 @@ class Solver(Elaboratable):
         m.d.comb += ar.addr.eq(Mux(ar_dsel[1], Mux(ar_dsel[0], rr.data, hr.data[1:]),
                                    Mux(ar_dsel[0], Mux(cur[0], ar.data[18:], ar.data[:18])[1:PW],
                                        ar_reg)))
+        def xnext_of(x):
+            a = Signal(32); b = Signal(32); c2 = Signal(32)
+            m.d.comb += [a.eq(x ^ (x << 13)[:32]), b.eq(a ^ (a >> 17)), c2.eq(b ^ (b << 5)[:32])]
+            return c2
+        xn = xnext_of(xs)
+        import math
+        WTAB = [max(1, int((0.9 + b) ** -2.06 / 0.9 ** -2.06 * 65535.0)) for b in range(64)]
+        wtab = Array([C(w, 16) for w in WTAB])
+
         lane_lo = ar.data[:18]
         lane_hi = ar.data[18:]
 
@@ -362,7 +424,7 @@ class Solver(Elaboratable):
                 with m.If(cl_i == 2 * V - 1):
                     go("LOAD")
                 m.d.sync += [free.eq(1), tlen.eq(0), unsat_f.eq(0), reject_f.eq(0),
-                             ld_cnt.eq(0), ld_ovf.eq(0), res.eq(0)]
+                             ld_cnt.eq(0), ld_ovf.eq(0), res.eq(0), ol_lits.eq(0), ol_cls.eq(0)]
 
             # ======================================================== load
             with m.Case(S["LOAD"]):
@@ -413,7 +475,8 @@ class Solver(Elaboratable):
                 link(free, ld_l0, ld_l1, "LDONE")
 
             with m.Case(S["LDONE"]):
-                m.d.sync += [free.eq(free + 1 + ((ld_cnt + 1) >> 1)), ld_cnt.eq(0)]
+                m.d.sync += [free.eq(free + 1 + ((ld_cnt + 1) >> 1)), ld_cnt.eq(0),
+                             ol_lits.eq(ol_lits + ld_cnt), ol_cls.eq(ol_cls + 1)]
                 go("LOAD")
 
             # ======================================================== link
@@ -435,7 +498,7 @@ class Solver(Elaboratable):
             # ======================================================== start
             with m.Case(S["START0"]):
                 m.d.sync += [
-                    lstart.eq(free), vi_i.eq(1),
+                    lstart.eq(free), vi_i.eq(1), xs.eq(0x12345678), last_wc.eq(0),
                     n.eq(self.nvars[:VB]),
                     conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0),
                     stable.eq(0), mode_len.eq(self.mode), next_switch.eq(self.mode), lu.eq(1), lv.eq(1),
@@ -938,9 +1001,9 @@ class Solver(Elaboratable):
                 with m.Else():
                     go("RL1")
             with m.Case(S["RL1"]):
-                m.d.sync += [r_lbd.eq(lane_lo[:6]),
-                             keep.eq(((rlevel == 0) & lane_hi[0]) |
-                                     ((rlevel != 2) & (lane_lo[:6] <= self.keep_lbd))),
+                m.d.sync += [r_lbd.eq(lane_lo[:6]), r_used.eq(lane_hi[0]),
+                             keep.eq(((rlevel == 0) & lane_hi[0]) | (rlevel == 3) |
+                                     ((rlevel[1] == 0) & (lane_lo[:6] <= self.keep_lbd))),
                              rwd.eq(rs2)]
                 m.d.comb += ar_reg.eq(rs2)      # rs + 1
                 go("RL2")
@@ -964,7 +1027,7 @@ class Solver(Elaboratable):
                         m.d.sync += [rwd.eq(rwd1), rwd1.eq(rwd1 + 1)]
             with m.Case(S["RL3"]):
                 with m.If(keep):
-                    aw_word(rd, r_lbd, 0)
+                    aw_word(rd, r_lbd, Mux(rlevel == 3, r_used, 0))
                     link(rd + 1, r_l0, r_l1, "RL4")
                 with m.Else():
                     go("RL4")
@@ -975,7 +1038,310 @@ class Solver(Elaboratable):
                 go("RL0")
             with m.Case(S["RDONE"]):
                 m.d.sync += [free.eq(rd), qhead.eq(0)]
-                go("P0")
+                if self.walk_shift:
+                    with m.If(rlevel == 0):
+                        go("WK0")
+                    with m.Else():
+                        go("P0")
+                else:
+                    go("P0")
+
+            # ======================================================== walk
+            # probSAT on the original clauses, using the free arena for the
+            # occurrence lists (entries = clause count-word address) and the
+            # unsat list; heads[] holds occurrence offsets; each original
+            # clause's next-pointer word holds {wh, true count}.  The walk
+            # assignment is the vinfo phase bit, the best one the BEST bit.
+            # Afterwards everything is relinked by a keep-all reduce (rlevel 3).
+            with m.Case(S["WK0"]):
+                m.d.sync += [wlimit.eq((conflicts - last_wc) << self.walk_shift),
+                             last_wc.eq(conflicts), ticks.eq(0), nu.eq(0),
+                             wb.eq(Cat(C(0, 1), free)), ub.eq(Cat(C(0, 1), free) + ol_lits),
+                             cl_i.eq(0)]
+                with m.If((A - free) < ((ol_lits + ol_cls) >> 1) + 4):
+                    go("P0")
+                with m.Else():
+                    go("WCL")
+            with m.Case(S["WCL"]):      # clear heads (literal counts)
+                wr(hw, cl_i, 0)
+                m.d.sync += cl_i.eq(cl_i + 1)
+                with m.If(cl_i == Cat(C(1, 1), n)):
+                    m.d.sync += [wpass.eq(0), it_c.eq(1), it_w.eq(1), it_first.eq(1)]
+                    go("IT_RD")
+            # ---- original-clause literal iterator (passes 0 count, 1 fill, 2 true counts)
+            with m.Case(S["IT_RD"]):
+                m.d.comb += ar_reg.eq(it_w)
+                with m.If(it_c == lstart):
+                    with m.If(wpass == 0):
+                        m.d.sync += [wi.eq(0), wsum.eq(0)]
+                        go("WPX0")
+                    with m.Elif(wpass == 1):
+                        m.d.sync += [wpass.eq(2), it_c.eq(1), it_w.eq(1), it_first.eq(1), tcnt.eq(0)]
+                    with m.Else():
+                        m.d.sync += [wi.eq(1)]
+                        go("BI0")
+                with m.Else():
+                    go("IT_LAT")
+            with m.Case(S["IT_LAT"]):
+                m.d.sync += [it_d.eq(ar.data), it_lane.eq(0)]
+                go("IT_LIT")
+            with m.Case(S["IT_LIT"]):
+                x = Mux(it_lane, it_d[18:], it_d[:18])
+                m.d.sync += [pl.eq(x[:LW]), pend.eq(x[16])]
+                m.d.comb += [hr.addr.eq(x[:LW]), vr.addr.eq(var(x[:LW]))]
+                with m.Switch(wpass):
+                    with m.Case(0):
+                        go("C_B")
+                    with m.Case(1):
+                        go("F_B")
+                    with m.Default():
+                        go("T_B")
+            with m.Case(S["C_B"]):
+                wr(hw, pl, hr.data + 1)
+                go("IT_ADV")
+            with m.Case(S["F_B"]):
+                aw_half(wb + hr.data, it_c + 1)
+                wr(hw, pl, hr.data + 1)
+                go("IT_ADV")
+            with m.Case(S["T_B"]):
+                tcf = Signal(18)
+                m.d.comb += tcf.eq(tcnt + (vi_ph != pl[0]))
+                m.d.sync += tcnt.eq(tcf)
+                with m.If(pend):
+                    go("T_END")
+                with m.Else():
+                    go("IT_ADV")
+            with m.Case(S["T_END"]):
+                aw_word(it_c + 1, tcnt, nu)
+                m.d.sync += tcnt.eq(0)
+                with m.If(tcnt == 0):
+                    go("T_END2")
+                with m.Else():
+                    go("IT_ADV")
+            with m.Case(S["T_END2"]):
+                aw_half(ub + nu, it_c + 1)
+                m.d.sync += nu.eq(nu + 1)
+                go("IT_ADV")
+            with m.Case(S["IT_ADV"]):
+                with m.If(pend):
+                    nc = Mux(it_first, it_c + 2, it_w + 1)
+                    m.d.sync += [it_c.eq(nc), it_w.eq(nc), it_first.eq(1)]
+                    go("IT_RD")
+                with m.Elif(it_lane == 0):
+                    m.d.sync += it_lane.eq(1)
+                    go("IT_LIT")
+                with m.Else():
+                    m.d.sync += [it_w.eq(Mux(it_first, it_c + 2, it_w + 1)), it_first.eq(0)]
+                    go("IT_RD")
+            # ---- exclusive prefix sum over heads[0 .. 2n+1]
+            with m.Case(S["WPX0"]):
+                m.d.comb += hr.addr.eq(wi)
+                with m.If(wi == Cat(C(0, 1), n) + 2):
+                    m.d.sync += [wpass.eq(1), it_c.eq(1), it_w.eq(1), it_first.eq(1)]
+                    go("IT_RD")
+                with m.Else():
+                    go("WPX1")
+            with m.Case(S["WPX1"]):
+                wr(hw, wi, wsum)
+                m.d.sync += [wsum.eq(wsum + hr.data), wi.eq(wi + 1)]
+                go("WPX0")
+            # ---- best := walk assignment (all vars), used at start and on improvement
+            with m.Case(S["BI0"]):
+                m.d.comb += vr.addr.eq(wi)
+                with m.If(wi > n):
+                    m.d.sync += bestnu.eq(nu)
+                    go("FS0")
+                with m.Else():
+                    go("BI1")
+            with m.Case(S["BI1"]):
+                wr(vw, wi, Mux(vi_ph, vr.data | BEST, vr.data & ~BEST))
+                m.d.sync += wi.eq(wi + 1)
+                go("BI0")
+            # ---- flip loop
+            with m.Case(S["FS0"]):
+                mask = Signal(AW + 1)
+                nm1 = Signal(AW + 1)
+                m.d.comb += nm1.eq(nu - 1)
+                sm = nm1
+                for sh in (1, 2, 4, 8):
+                    t2 = Signal(AW + 1)
+                    m.d.comb += t2.eq(sm | (sm >> sh))
+                    sm = t2
+                m.d.comb += mask.eq(sm)
+                jj = Signal(AW + 1)
+                m.d.comb += jj.eq(xn & mask)
+                m.d.comb += ar_reg.eq((ub + jj) >> 1)
+                with m.If((nu == 0) | (ticks >= wlimit)):
+                    m.d.sync += wi.eq(1)
+                    go("WE0")
+                with m.Else():
+                    m.d.sync += [xs.eq(xn), oa.eq(ub + jj)]
+                    with m.If(jj < nu):
+                        go("FS1")
+            with m.Case(S["FS1"]):
+                m.d.sync += [fq.eq(Mux(oa[0], lane_hi, lane_lo)[:AW]), fk.eq(0), fsum.eq(0)]
+                go("FS1B")
+            with m.Case(S["FS1B"]):         # read the clause's first literal word (fq - 1)
+                m.d.comb += ar_reg.eq(fq - 1)
+                m.d.sync += [fw.eq(fq - 1), ffirst.eq(1), flane.eq(0)]
+                go("FS2R")
+            with m.Case(S["FS2R"]):
+                m.d.sync += fwd.eq(ar.data)
+                go("FS2")
+            with m.Case(S["FS2"]):
+                x = Mux(flane, fwd[18:], fwd[:18])
+                m.d.sync += [flit.eq(x[:LW]), fend.eq(x[16])]
+                m.d.comb += hr.addr.eq((x[:LW] ^ 1) - 1)
+                go("FS3")
+            with m.Case(S["FS3"]):
+                m.d.comb += hr.addr.eq(flit ^ 1)
+                m.d.sync += [os_.eq(hr.data), oa.eq(wb + hr.data), bcnt.eq(0)]
+                go("FS4")
+            with m.Case(S["FS4"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                m.d.sync += [oe.eq(hr.data), ticks.eq(ticks + (hr.data - os_))]
+                with m.If(hr.data == os_):
+                    go("FS7")
+                with m.Else():
+                    go("FS5")
+            with m.Case(S["FS5"]):          # occurrence entry (count-word address) -> register
+                m.d.sync += [fq.eq(Mux(oa[0], lane_hi, lane_lo)[:AW]), os_.eq(os_ + 1), oa.eq(oa + 1)]
+                go("FS5B")
+            with m.Case(S["FS5B"]):
+                m.d.comb += ar_reg.eq(fq)
+                go("FS6")
+            with m.Case(S["FS6"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                with m.If((lane_lo == 1) & (bcnt != 63)):
+                    m.d.sync += bcnt.eq(bcnt + 1)
+                with m.If(os_ == oe):
+                    go("FS7")
+                with m.Else():
+                    go("FS5")
+            with m.Case(S["FS7"]):
+                wgt = wtab[bcnt]
+                wr(wmw, fk, Cat(wgt, flit))
+                m.d.sync += [fsum.eq(fsum + wgt), fk.eq(fk + 1)]
+                with m.If(fend | (fk == 63)):
+                    m.d.sync += [acc.eq(0), mbit.eq(15), r16.eq(xn[:16]), xs.eq(xn)]
+                    go("FMUL")
+                with m.Elif(flane == 0):
+                    m.d.sync += flane.eq(1)
+                    go("FS2")
+                with m.Else():
+                    nw2 = Mux(ffirst, fw + 2, fw + 1)
+                    m.d.comb += ar_reg.eq(nw2)
+                    m.d.sync += [fw.eq(nw2), ffirst.eq(0), flane.eq(0)]
+                    go("FS2R")
+            with m.Case(S["FMUL"]):         # th = (r16 * fsum) >> 16, shift-add (no DSP)
+                accn = Signal(40)
+                m.d.comb += accn.eq((acc << 1) + Mux(r16.bit_select(mbit, 1), fsum, 0))
+                m.d.sync += [acc.eq(accn), mbit.eq(mbit - 1)]
+                with m.If(mbit == 0):
+                    m.d.sync += [th.eq(accn >> 16), fk.eq(0), cum.eq(0)]
+                    go("FPK0")
+            with m.Case(S["FPK0"]):
+                m.d.comb += wmr.addr.eq(fk)
+                go("FPK1")
+            with m.Case(S["FPK1"]):
+                cn = Signal(24)
+                m.d.comb += [cn.eq(cum + wmr.data[:16]), wmr.addr.eq(fk + 1)]
+                m.d.sync += [cum.eq(cn), fk.eq(fk + 1)]
+                with m.If(cn > th):
+                    m.d.sync += flit.eq(wmr.data[16:])
+                    go("FL0")
+            # ---- flip var(flit): flit becomes true
+            with m.Case(S["FL0"]):
+                m.d.comb += vr.addr.eq(var(flit))
+                go("FL1")
+            with m.Case(S["FL1"]):
+                wr(vw, var(flit), Mux(flit[0], vr.data & ~4, vr.data | 4))
+                m.d.comb += hr.addr.eq(flit - 1)
+                m.d.sync += wdir.eq(0)
+                go("FR0")
+            with m.Case(S["FR0"]):          # range of occurrences of the literal (flit or ~flit)
+                m.d.comb += hr.addr.eq(flit ^ wdir)
+                m.d.sync += [os_.eq(hr.data), oa.eq(wb + hr.data)]
+                go("FR1")
+            with m.Case(S["FR1"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                m.d.sync += [oe.eq(hr.data), ticks.eq(ticks + (hr.data - os_))]
+                with m.If(hr.data == os_):
+                    go("FR2")
+                with m.Else():
+                    go("FO0")
+            with m.Case(S["FR2"]):          # done with this literal's list
+                with m.If(wdir == 0):
+                    m.d.comb += hr.addr.eq((flit ^ 1) - 1)
+                    m.d.sync += wdir.eq(1)
+                    go("FR0")
+                with m.Else():
+                    go("FB")
+            with m.Case(S["FO0"]):          # occurrence entry -> count word (via register)
+                m.d.sync += [fq.eq(Mux(oa[0], lane_hi, lane_lo)[:AW]), os_.eq(os_ + 1), oa.eq(oa + 1)]
+                go("FO0B")
+            with m.Case(S["FO0B"]):
+                m.d.comb += ar_reg.eq(fq)
+                go("FO1")
+            with m.Case(S["FO1"]):
+                m.d.sync += [qcnt.eq(lane_lo), whq.eq(lane_hi[:AW + 1])]
+                with m.If(wdir == 0):
+                    aw_half(Cat(C(0, 1), fq), lane_lo + 1)
+                    with m.If(lane_lo == 0):     # becomes satisfied: remove from unsat
+                        go("FI3")
+                    with m.Else():
+                        go("FO2")
+                with m.Else():
+                    with m.If(lane_lo == 1):     # becomes unsatisfied: append
+                        aw_word(fq, 0, nu)
+                        go("FD3")
+                    with m.Else():
+                        aw_half(Cat(C(0, 1), fq), lane_lo - 1)
+                        go("FO2")
+            with m.Case(S["FO2"]):          # next occurrence
+                m.d.comb += ar_reg.eq(oa[1:])
+                with m.If(os_ == oe):
+                    go("FR2")
+                with m.Else():
+                    go("FO0")
+            with m.Case(S["FI3"]):
+                m.d.comb += ar_reg.eq((ub + nu - 1) >> 1)
+                m.d.sync += oa.eq(ub + nu - 1)       # (oa reused; restored below)
+                go("FI4")
+            with m.Case(S["FI4"]):
+                last = Signal(AW)
+                m.d.comb += last.eq(Mux(oa[0], lane_hi, lane_lo)[:AW])
+                aw_half(ub + whq, last)
+                m.d.sync += [nu.eq(nu - 1), qcnt.eq(last), oa.eq(wb + os_)]
+                go("FD4")      # then write wh(last) = whq
+            with m.Case(S["FD4"]):
+                with m.If(wdir == 0):
+                    aw_half(Cat(C(1, 1), qcnt[:AW]), whq)
+                with m.Else():
+                    pass
+                go("FO2")
+            with m.Case(S["FD3"]):
+                aw_half(ub + nu, fq)
+                m.d.sync += nu.eq(nu + 1)
+                go("FO2")
+            with m.Case(S["FB"]):
+                with m.If(nu < bestnu):
+                    m.d.sync += wi.eq(1)
+                    go("BI0")
+                with m.Else():
+                    go("FS0")
+            # ---- end: phase := best, then relink everything
+            with m.Case(S["WE0"]):
+                m.d.comb += vr.addr.eq(wi)
+                with m.If(wi > n):
+                    m.d.sync += [rlevel.eq(3), cl_i.eq(0)]
+                    go("RD0")
+                with m.Else():
+                    go("WE1")
+            with m.Case(S["WE1"]):
+                wr(vw, wi, Mux(vi_best, vr.data | 4, vr.data & ~4))
+                m.d.sync += wi.eq(wi + 1)
+                go("WE0")
 
             # ======================================================== done
             with m.Case(S["DONE"]):

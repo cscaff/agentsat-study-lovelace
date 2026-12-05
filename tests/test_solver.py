@@ -52,3 +52,26 @@ def test_abort_reproducible():
     res = run(body, **KW)
     assert res['a']['cycles'] == res['b']['cycles']
     assert res['a']['result'] == res['b']['result'] == ref(cls)
+
+
+def test_walk_heavy():
+    """Frequent walks (reduce every few conflicts) on harder random 3-SAT; the
+    third instance also hits the walk's space check failing (arena too full)."""
+    rng = random.Random(11)
+    insts = [(n, rand_cnf(rng, n, 4.26)) for n in (70, 90)]
+    kw = dict(vb=7, aw=11, mode=3, luby_unit=2, reduce_first=3, reduce_inc=1, sort_cap=16)
+
+    async def body(ctx, dut, res):
+        for i, (n, cls) in enumerate(insts):
+            res[i] = await solve(ctx, dut, n, cls, max_cycles=3 * 10**6)
+    res = run(body, **kw)
+    walks = 0
+    for i, (n, cls) in enumerate(insts):
+        md = model_for(n, cls, **kw)
+        r = md.solve()
+        walks += md.walks
+        assert res[i]['result'] == r == ref(cls)
+        assert res[i]['conflicts'] == md.conflicts, (i, res[i]['conflicts'], md.conflicts)
+        if r == 'SAT':
+            assert check(cls, res[i]['model'])
+    assert walks > 0

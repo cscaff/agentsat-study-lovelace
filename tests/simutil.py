@@ -33,7 +33,7 @@ def model_for(nv, clauses, **kw):
                  luby_unit=kw.get("luby_unit", 512), reduce_first=kw.get("reduce_first", 2000),
                  reduce_inc=kw.get("reduce_inc", 300), keep_lbd=kw.get("keep_lbd", 2),
                  sort_cap=kw.get("sort_cap", 256), ema=kw.get("ema", 1),
-                 mode=kw.get("mode", 5000))
+                 mode=kw.get("mode", 5000), walk_shift=kw.get("walk_shift", 8))
 
 
 async def wb(ctx, dut, adr, we=False, data=0, maxwait=20000):

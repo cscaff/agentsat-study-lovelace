@@ -26,7 +26,14 @@ BASE = 2
 class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
-                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000):
+                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=8):
+        # walk_shift > 0: probSAT walk at periodic reduces, tick budget
+        # (conflicts since last walk) << walk_shift
+        self.walk_shift = walk_shift
+        self.last_walk_conf = 0
+        self.xs = 0x12345678
+        self.walks = 0
+        self.wtab = [max(1, int((0.9 + b) ** -2.06 / 0.9 ** -2.06 * 65535.0)) for b in range(64)]
         # mode > 0: alternate focused (EMA restarts) / stable (Luby restarts) phases,
         # first switch after `mode` conflicts, phase lengths doubling.
         self.mode, self.stable, self.mode_len, self.next_switch = mode, 0, mode, mode
@@ -60,6 +67,8 @@ class Model:
         self.reduces = 0
         self.free = BASE
         self.emerg = 0
+        self.orig = []
+        self.ol_lits = 0
         for c in clauses:
             self.load_clause(c)
         self.lstart = self.free
@@ -119,6 +128,8 @@ class Model:
             self.arena[a + 2 + i] = l
         self.arena[a + 1 + len(lits)] |= END
         self.link(a, lits[0], lits[1])
+        self.orig.append((a, len(lits)))
+        self.ol_lits += len(lits)
         self.free = (a + 3 + len(lits)) & ~1
 
     def link(self, a, l0, l1):
@@ -353,6 +364,90 @@ class Model:
         self.backtrack(maxlvl)
         self.assign(uip, maxlvl, an)
 
+    # ---- walk (hardware algorithm; at level 0, before relinking)
+    def xnext(self):
+        x = self.xs
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        self.xs = x
+        return x
+
+    def walk(self):
+        limit = (self.conflicts - self.last_walk_conf) << self.walk_shift
+        self.last_walk_conf = self.conflicts
+        m0 = len(self.orig)
+        if (self.A >> 1) - (self.free >> 1) < ((self.ol_lits + m0) >> 1) + 4:
+            return False
+        self.walks += 1
+        n = self.n
+        # walk starts from the saved phases; assigned (level-0) vars use their value
+        wv = [0] + [(self.value[v] if self.val[v] else self.phase[v]) for v in range(1, n + 1)]
+        best = wv[:]
+        # clause literals in their CURRENT arena order (watch moves permute them)
+        clauses = [[self.arena[a + 2 + i] & LITMASK for i in range(ln)] for a, ln in self.orig]
+        occ = [[] for _ in range(2 * n + 2)]
+        for j, c in enumerate(clauses):
+            for l in c:
+                occ[l].append(j)
+        tc = [sum(1 for l in c if (l & 1) != wv[l >> 1]) for c in clauses]
+        unsat, wh = [], [0] * m0
+        for j in range(m0):
+            if tc[j] == 0:
+                wh[j] = len(unsat)
+                unsat.append(j)
+        bestnu = len(unsat)
+        ticks = 0
+        while unsat and ticks < limit:
+            nu = len(unsat)
+            mask = nu - 1
+            for sh in (1, 2, 4, 8, 16):
+                mask |= mask >> sh
+            while True:
+                j = self.xnext() & mask
+                if j < nu:
+                    break
+            c = clauses[unsat[j]]
+            k = min(len(c), 64)
+            w = []
+            for i in range(k):
+                t = c[i] ^ 1
+                b = sum(1 for q in occ[t] if tc[q] == 1)
+                ticks += len(occ[t])
+                w.append(self.wtab[min(b, 63)])
+            th = ((self.xnext() & 0xFFFF) * sum(w)) >> 16
+            cum = 0
+            for si in range(k):
+                cum += w[si]
+                if cum > th:
+                    break
+            l = c[si]
+            t = l ^ 1
+            if getattr(self, 'trace', None) is not None:
+                self.trace.append(('flip', unsat[j] if False else None, l, th, sum(w), len(unsat)))
+            wv[l >> 1] ^= 1
+            for q in occ[l]:
+                tc[q] += 1
+                if tc[q] == 1:
+                    last = unsat.pop()
+                    if last != q:
+                        unsat[wh[q]] = last
+                        wh[last] = wh[q]
+            for q in occ[t]:
+                tc[q] -= 1
+                if tc[q] == 0:
+                    wh[q] = len(unsat)
+                    unsat.append(q)
+            ticks += len(occ[l]) + len(occ[t])
+            if len(unsat) < bestnu:
+                bestnu = len(unsat)
+                best = wv[:]
+        for v in range(1, n + 1):
+            self.phase[v] = best[v]
+        if getattr(self, 'trace', None) is not None:
+            self.trace.append(('walkend', len(unsat), bestnu, ticks, self.xs, limit))
+        return True
+
     # ---- reduce (at level 0)
     def reduce(self, level=0):
         # level 0: keep used or low-LBD; 1: keep low-LBD; 2: drop all learned
@@ -376,14 +471,15 @@ class Model:
             while not (arena[k] & END):
                 k += 1
             ln = (k - s + 2) & ~1
-            keep = (level == 0 and used) or (level < 2 and lbd <= self.keep_lbd)
+            keep = (level == 0 and used) or (level < 2 and lbd <= self.keep_lbd) or level == 3
             self.cyc += ln + 2
             if keep:
                 if d != s:
                     for i in range(ln):
                         arena[d + i] = arena[s + i]
                     self.cyc += ln
-                arena[d + 1] = 0
+                if level != 3:
+                    arena[d + 1] = 0
                 self.link(d + 2, arena[d + 4] & LITMASK, arena[d + 5] & LITMASK)
                 self.cyc += 4
                 d += ln
@@ -444,6 +540,8 @@ class Model:
                     self.next_reduce = self.conflicts + self.reduce_interval
                     self.emerg = 0
                     self.reduce()
+                    if self.walk_shift and self.walk():
+                        self.reduce(3)     # the walk clobbers the watches: relink everything
                 continue
             v = self.search
             while v and self.val[v]:
