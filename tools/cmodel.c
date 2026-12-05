@@ -105,7 +105,15 @@ static void renumber(void) {
     while (v) { i++; stamp[v] = i; if (v == search) search_stamp = i; v = nxt[v]; cyc += 2; }
     stampctr = i;
 }
+static int redpol, rshift = 2, rmin = 50;
+static int vsids; static double *act, vinc = 1.0, vdecay = 0.95; static int *heap, *hpos, hsize;
+static void hup(int i) { int v = heap[i]; while (i > 0) { int p = (i - 1) / 2; if (act[heap[p]] >= act[v]) break; heap[i] = heap[p]; hpos[heap[i]] = i; i = p; } heap[i] = v; hpos[v] = i; }
+static void hdown(int i) { int v = heap[i]; for (;;) { int c = 2 * i + 1; if (c >= hsize) break; if (c + 1 < hsize && act[heap[c + 1]] > act[heap[c]]) c++; if (act[heap[c]] <= act[v]) break; heap[i] = heap[c]; hpos[heap[i]] = i; i = c; } heap[i] = v; hpos[v] = i; }
+static void hins(int v) { if (hpos[v] >= 0) return; heap[hsize] = v; hpos[v] = hsize++; hup(hsize - 1); }
+static int hpop(void) { int v = heap[0]; hpos[v] = -1; hsize--; if (hsize) { heap[0] = heap[hsize]; hpos[heap[0]] = 0; hdown(0); } return v; }
+static void vbump(int v) { act[v] += vinc; if (act[v] > 1e100) { for (int i = 1; i <= n; i++) act[i] *= 1e-100; vinc *= 1e-100; } if (hpos[v] >= 0) hup(hpos[v]); }
 static void bump(int v) {
+    if (vsids) vbump(v);
     cyc += 2;
     if (v == last) return;
     cyc += 3;
@@ -121,6 +129,7 @@ static void backtrack(int lvl) {
         int l = trail[tlen - 1], v = l >> 1;
         if (level[v] <= lvl) break;
         tlen--; val[v] = 0; phase[v] = 1 - (l & 1);
+        if (vsids) hins(v);
         if (stamp[v] > search_stamp) { search = v; search_stamp = stamp[v]; }
         cyc += 3;
     }
@@ -221,11 +230,23 @@ static void reduce(int lvl) {
         s = (k + 2) & ~1;
     }
     int d = s;
+    /* REDPOL: 1 = keep the better half by LBD (glucose-like), 2 = same OR used */
+    int T = 64, quota = 0;
+    if (redpol && lvl == 0) {
+        int hist[64] = {0}, tot = 0, ss = s;
+        while (ss < freep) { int l2 = arena[ss], k2 = ss + 5; while (!(arena[k2] & END)) k2++; hist[l2 & 63]++; tot++; ss += (k2 - ss + 2) & ~1; }
+        int half = tot / 2, cum = 0;
+        for (T = 0; T < 64; T++) { if (cum + hist[T] >= half) { quota = half - cum; break; } cum += hist[T]; }
+    }
     while (s < freep) {
         int lbd = arena[s], used = arena[s + 1], k = s + 5;
         while (!(arena[k] & END)) k++;
         int ln = (k - s + 2) & ~1;
         int keep = (lvl == 0 && used) || (lvl < 2 && lbd <= keep_lbd);
+        if (redpol && lvl == 0) {
+            int good = lbd < T || (lbd == T && quota-- > 0);
+            keep = (lbd <= keep_lbd) || good || (redpol == 2 && used);
+        }
         cyc += ln + 2;
         if (keep) {
             if (d != s) { memmove(&arena[d], &arena[s], ln * sizeof(u32)); cyc += ln; }
@@ -294,6 +315,14 @@ int main(int argc, char **argv) {
     const char *name = strrchr(path, '/'); name = name ? name + 1 : path;
     const char *res;
     if ((A >> 1) - (freep >> 1) < (n >> 1) + 64) reject_f = 1;
+    if (getenv("RSHIFT")) rshift = atoi(getenv("RSHIFT"));
+    if (getenv("RMIN")) rmin = atoi(getenv("RMIN"));
+    redpol = getenv("REDPOL") ? atoi(getenv("REDPOL")) : 0;
+    vsids = getenv("VSIDS") ? atoi(getenv("VSIDS")) : 0;
+    if (getenv("VDECAY")) vdecay = atoi(getenv("VDECAY")) / 100.0;
+    act = calloc(n + 1, sizeof(double)); heap = calloc(n + 1, sizeof(int)); hpos = malloc((n + 1) * sizeof(int));
+    for (int i = 0; i <= n; i++) hpos[i] = -1;
+    if (vsids) for (int i = n; i >= 1; i--) hins(i);
     tgt = calloc(n + 1, 1);
     for (int i = 1; i <= n; i++) { phase[i] = phase_init; tgt[i] = phase_init; }
     for (int i = 1; i <= n; i++) { prv[i] = i - 1; nxt[i] = i < n ? i + 1 : 0; stamp[i] = i; }
@@ -317,6 +346,7 @@ int main(int argc, char **argv) {
                 backtrack(0); emerg = emerg + 1 > 2 ? 2 : emerg + 1; reduce(emerg); continue;
             }
             analyze(confl);
+            if (vsids) vinc /= vdecay;
             ema_fast += ((last_lbd << 16) - ema_fast) >> 5;
             ema_slow += ((last_lbd << 16) - ema_slow) >> 12;
             continue;
@@ -327,7 +357,7 @@ int main(int argc, char **argv) {
             since = 0;
         }
         int use_ema = mode ? !stable : emarestart;
-        if (use_ema ? (since >= 50 && ema_fast > ema_slow + (ema_slow >> 2)) : since >= rlimit) {
+        if (use_ema ? (since >= rmin && ema_fast > ema_slow + (ema_slow >> rshift)) : since >= rlimit) {
             since = 0; restarts++;
             if ((lu & -lu) == lv) { lu++; lv = 1; } else lv *= 2;
             rlimit = lv * luby_unit;
@@ -336,8 +366,16 @@ int main(int argc, char **argv) {
             if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; emerg = 0; reduce(0); }
             continue;
         }
-        int v = search;
+        int v;
+        if (vsids == 1 || (vsids == 2 && stable)) {
+            v = 0;
+            while (hsize) { int x = hpop(); cyc += 12; if (!val[x]) { v = x; break; } }
+            if (v) hins(v);  /* keep in heap: removed again when popped while assigned */
+            if (!v) { v = search; while (v && val[v]) v = prv[v]; }
+        } else {
+        v = search;
         while (v && val[v]) { v = prv[v]; cyc += 2; }
+        }
         cyc += 3;
         if (!v) { res = "SAT"; break; }
         search = v; search_stamp = stamp[v];

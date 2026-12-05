@@ -98,3 +98,21 @@ At 75 MHz, 1000 s = 7.5e10 cycles, which is at most ~1e8 conflicts (>= ~700 cycl
 - Reduce-parameter sweep on the 48 public instances that fit (C model, 70 MHz, 200 s), varying reduce first/inc and keep_lbd:
   2000/300/2 (current) 12 solved; 1000/200/2 10; 4000/600/2 11; 2000/300/3 12.
   The current settings are kept. Differences of +-1 solved instance are run-to-run noise.
+
+### Round 4 (hw): speed vs search
+Missed instances, run in the C model at 1000 s / 75 MHz (current HW algorithm). Our conflicts vs CaDiCaL's:
+- 009: SAT after 20.7M conflicts at 888 s (CaDiCaL 1.77M).
+- 018: still UNKNOWN after 56M conflicts (CaDiCaL UNSAT at 443K).
+- 034/035/036: UNKNOWN after 22M conflicts each (CaDiCaL SAT at 0.3-1.4M).
+- 5457: UNKNOWN after 10M (CaDiCaL 116K).
+- 059: 44 s; e234: 168 s.
+Speed is about 1.3-3.4k cycles/conflict (7k on 5457, whose arena is nearly full).
+=> SEARCH is the bottleneck: we need 12-100x+ more conflicts than CaDiCaL, so a 1.3x BCP speedup is
+   worth little. On these instances, 1000 s instead of 200 s only adds 009.
+Tried in the C model (none is a clear win; on the broad 48-instance set results vary by +-1 solved):
+VSIDS heap (VSIDS=1/2), glucose-style reduce keeping the better half by LBD (REDPOL=1),
+EMA restart margins 1.125/1.06 (RSHIFT=3/4), pure glucose mode (MODE=0), target phases.
+Reference points: minisat fails 018/036/5457/009 at 5M conflicts; glucose solves 018 (254K) and 5457 (4.1M).
+tools/probsat.c (SLS, test only) solves 034 (0.9M flips) and 035 (51M flips) but not 036 and others.
+A hardware SLS would need occurrence lists (about an extra arena of BRAM), so it was not pursued.
+Remaining ideas: glucose-style recursive minimization plus restart blocking; inprocessing (vivification) of learned clauses.
