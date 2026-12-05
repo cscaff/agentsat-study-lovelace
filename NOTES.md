@@ -59,7 +59,11 @@ learned header {used,lbd} at a-1. Abort -> CLEAR (2V cycles) with idle high, loa
 
 Build (VB=11: 2047 vars, AW=14: 16K words): ~6.4k LUT, 1.8k FF, 54 BRAM (SoC baseline
 5468 LUT/2694 FF/25 BRAM subtracted), Fmax 72-82 MHz across runs (SoC pnr is not
-deterministic) -> clock_hz 75 MHz (two runs at 75 target: 76.7, 78.3 met). Fall back to 70 if timing fails. PLL: 50 MHz SoC + design clock must share a VCO; 90 fails,
+deterministic) -> clock_hz 75 MHz (two runs at 75 target: 76.7, 78.3 met). Fall back to 70 if timing fails.
+After 5868d37 (all arena read addresses from registers): 83.4 MHz at 80 target. NOTE the official
+nextpnr runs with --timing-allow-fail: an over-clocked build is NOT rejected, it may just compute
+wrong answers -> always keep >= ~8% Fmax margin over clock_hz.
+Full-size sim check: MRB0-083 through Entry shell = UNSAT, 3910 conflicts, 2.88M cycles (model 2.84M). PLL: 50 MHz SoC + design clock must share a VCO; 90 fails,
 87.5/80/75/70 work.
 C-model estimate @75 MHz/200 s: 12 public solved (047 049 052 058 059 061 062 066 083 102
 7c20 e234); with AW=15 also 100 and 196. CaDiCaL (2M conflicts) solves 21.
