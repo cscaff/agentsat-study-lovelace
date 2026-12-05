@@ -59,7 +59,7 @@ def test_walk_heavy():
     third instance also hits the walk's space check failing (arena too full)."""
     rng = random.Random(11)
     insts = [(n, rand_cnf(rng, n, 4.26)) for n in (70, 90)]
-    kw = dict(vb=7, aw=11, mode=3, luby_unit=2, reduce_first=3, reduce_inc=1, sort_cap=16)
+    kw = dict(vb=7, aw=11, mode=3, luby_unit=2, reduce_first=3, reduce_inc=1, sort_cap=16, walk_k=2, walk_shift=8)
 
     async def body(ctx, dut, res):
         for i, (n, cls) in enumerate(insts):

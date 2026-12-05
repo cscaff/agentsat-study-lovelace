@@ -30,7 +30,8 @@ REDUCE_FIRST = 2000
 REDUCE_INC = 300
 KEEP_LBD = 2
 EMA = True       # glucose-style EMA restarts (else Luby)
-WALK_SHIFT = 8   # probSAT walk at periodic reduces, budget (conflicts since last walk) << 8 ticks; 0 = off
+WALK_SHIFT = 9   # probSAT walk budget: (conflicts since last walk) << 9 ticks; 0 = off
+WALK_K = 4       # walk at every WALK_K-th periodic reduce (power of 2)
 MODE = 5000      # alternate focused (EMA) / stable (Luby) phases; first switch after MODE conflicts
 SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
@@ -54,8 +55,9 @@ class Solver(Elaboratable):
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
                  reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP,
-                 mode=MODE, walk_shift=WALK_SHIFT):
+                 mode=MODE, walk_shift=WALK_SHIFT, walk_k=WALK_K):
         self.walk_shift = walk_shift
+        self.walk_k = walk_k
         self.ema = ema
         self.mode = mode
         self.sort_cap = sort_cap
@@ -215,6 +217,7 @@ class Solver(Elaboratable):
         ol_cls = Signal(AW + 1)
         xs = Signal(32)
         last_wc = Signal(32)
+        nred = Signal(8)
         wlimit = Signal(40)
         ticks = Signal(40)
         wb = Signal(AW + 2)        # halfword base of occurrence lists
@@ -495,7 +498,7 @@ class Solver(Elaboratable):
             # ======================================================== start
             with m.Case(S["START0"]):
                 m.d.sync += [
-                    lstart.eq(free), vi_i.eq(1), xs.eq(0x12345678), last_wc.eq(0),
+                    lstart.eq(free), vi_i.eq(1), xs.eq(0x12345678), last_wc.eq(0), nred.eq(0),
                     n.eq(self.nvars[:VB]),
                     conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0),
                     stable.eq(0), mode_len.eq(self.mode), next_switch.eq(self.mode), lu.eq(1), lv.eq(1),
@@ -1055,7 +1058,11 @@ class Solver(Elaboratable):
                 m.d.sync += [free.eq(rd), qhead.eq(0)]
                 if self.walk_shift:
                     with m.If(rlevel == 0):
-                        go("WK0")
+                        m.d.sync += nred.eq(nred + 1)
+                        with m.If(((nred + 1) & (self.walk_k - 1)) == 0):
+                            go("WK0")
+                        with m.Else():
+                            go("P0")
                     with m.Else():
                         go("P0")
                 else:

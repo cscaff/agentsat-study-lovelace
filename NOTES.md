@@ -171,3 +171,17 @@ Ideas: recover Fmax (pipeline the arena read-data mux / BCP advance) to get back
 - C model at 75 MHz / 200 s, 48 fitting instances: 13 solved:
   034 035 047 049 052 058 059 061 062 066 083 102 7c20.
 - Tests: pytest (incl. walk-heavy) and 3 fuzz configs with walks all pass.
+
+### Round 8 (hw): walk tuning (C model, 48 fitting instances, 75 MHz)
+Solved at 200 s for walk-RNG seeds 0/1/2 (SEED env in cmodel):
+- WALK2=8 K=1 (round 7): 13/13/13.
+- shift 9, K=2: 15/13/14.
+- shift 9, K=4: 16/13/15 (avg 14.7).
+- shift 9, K=8: 14.  shift 10, K=4: 13.  shift 8, K=2: 13.  shift 8, K=4: 12.  shift 7: 13.  shift 9, K=1: 12.
+- REPH=1 (CaDiCaL-like O,W,I,W,B,W rephase cycle with best-trail phases): 12/13, no gain.
+=> Longer, less frequent walks win. New default: WALK_SHIFT=9, WALK_K=4: walk at every 4th
+   periodic reduce, budget 512 ticks per conflict since the last walk.
+   1000 s (seed 0): 16 solved, all within 136 s:
+   009 034 035 036 047 049 052 058 059 061 062 066 083 102 7c20 e234.
+HW: nred counter; walk when (nred & (K-1)) == 0. SoC pnr 78.9 MHz at 75 target (met; margin
+smaller than the earlier 85 run, which is pnr noise).

@@ -26,7 +26,9 @@ BASE = 2
 class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
-                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=8):
+                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=9, walk_k=4):
+        self.walk_k = walk_k     # walk at every walk_k-th periodic reduce
+        self.nred = 0
         # walk_shift > 0: probSAT walk at periodic reduces, tick budget
         # (conflicts since last walk) << walk_shift
         self.walk_shift = walk_shift
@@ -540,7 +542,8 @@ class Model:
                     self.next_reduce = self.conflicts + self.reduce_interval
                     self.emerg = 0
                     self.reduce()
-                    if self.walk_shift and self.walk():
+                    self.nred += 1
+                    if self.walk_shift and self.nred % self.walk_k == 0 and self.walk():
                         self.reduce(3)     # the walk clobbers the watches: relink everything
                 continue
             v = self.search
