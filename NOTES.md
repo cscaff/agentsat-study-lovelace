@@ -230,3 +230,4 @@ Script: /tmp/run1k.sh (WALK2=9 WALKK=4 MODE=5000 ...).
 - At 1000 s, 24K is a robust +3.6 solved: PAR-2 -5.8% against (1+chip) +1.7%.
   The 200 s public loss of submission-8 (009, 059, e234) is the 200 s variance of near-limit instances.
 - 2026-12-06 lead DECISION: default arena = 24K (AW=15, ADEPTH=24576). Reason: the final is held-out at T=1000 s. In the C model at 1000 s over 3 seeds, 24K averages 19.3 solved and PAR-2 1473, against 15.7 and 1564 for 16K. The gain is stable per instance (100, 195, 196 in every seed). The 200 s alpha board loss in submission-8 was near-limit noise. The build is identical to 8f38108 (submission-8), which is already the latest tag. Any future change must keep winning at 1000 s over several seeds.
+- 2026-12-06 lead: the 32K arena (ADEPTH=32768) got 17 solved and PAR-2 1522 at 1000 s on seed 0, worse than 24K (19 and 1484) and with more chip. Seeds 1 and 2 died without output, and I didn't rerun them. Rejected; 24K stays.
