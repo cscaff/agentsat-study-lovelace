@@ -41,7 +41,7 @@ P0 P1 P2 P3 PCA PCB PCC SC0 SC1 SC2 F0 F1 F2 F3
 CF0 AN_CL AN_L1 AN_L2 AN_L3 AN_T0 AN_T1 AN_T2 AN_R AN_FIN
 MN0 MN1 MN2 MN3 MN3B MS1 MS2 MK0 MK1 MNEND MG0 MR0 MR1 MR2 MM
 BU0 BU1 BU2 BU3 BU4 RN1 RN2 LN0 LN1 LN2 LN3 LN4 LN5 ASSERT
-D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RL0 RL1 RL2 RL3 RL4 RDONE
+D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RO4 RO5 RL0 RL1 RL2 RL3 RL4 RDONE
 WK0 WCL WPX0 WPX1 IT_RD IT_LAT IT_LIT C_B F_B T_B T_END T_END2 IT_ADV
 BI0 BI1 FS0 FS1 FS1B FS2R FS2 FS3 FS4 FS5 FS5B FS6 FS7 FMUL FPK0 FPK1
 FL0 FL1 FR0 FR1 FR2 FO0 FO0B FO1 FO2 FI3 FI4 FD3 FD4 FB WE0 WE1
@@ -209,6 +209,7 @@ class Solver(Elaboratable):
         r_l0 = Signal(LW)
         r_l1 = Signal(LW)
         r_e1 = Signal()
+        r_w2end = Signal()
         r_lbd = Signal(6)
         stable = Signal()
         mode_len = Signal(32)
@@ -989,6 +990,7 @@ class Solver(Elaboratable):
                 with m.If(cl_i == Cat(C(1, 1), n)):
                     m.d.sync += rs.eq(1)
                     go("RO0")
+            # ---- relink original clauses (4 cycles per clause of <= 4 literals)
             with m.Case(S["RO0"]):
                 m.d.comb += ar_reg.eq(rs)
                 with m.If(rs == lstart):
@@ -996,18 +998,37 @@ class Solver(Elaboratable):
                     go("RL0")
                 with m.Else():
                     go("RO1")
-            with m.Case(S["RO1"]):
-                m.d.sync += [r_e1.eq(lane_hi[16]), rs2.eq(rs + 2)]
-                link(rs, lane_lo[:LW], lane_hi[:LW], "RO2")
+            with m.Case(S["RO1"]):          # literal word of clause rs arrives
+                m.d.sync += [r_l0.eq(lane_lo[:LW]), r_l1.eq(lane_hi[:LW]), r_e1.eq(lane_hi[16]),
+                             rs2.eq(rs + 2)]
+                m.d.comb += ar_reg.eq(rs + 2)       # speculative: next literal word
+                go("RO2")
             with m.Case(S["RO2"]):
-                m.d.comb += ar_reg.eq(rs2)
-                m.d.sync += [rwd.eq(rs2), rwd1.eq(rs2 + 1)]
-                with m.If(r_e1):
-                    m.d.sync += rs.eq(rs2)
-                    go("RO0")
-                with m.Else():
-                    go("RO3")
+                m.d.comb += hr.addr.eq(r_l0)
+                m.d.sync += r_w2end.eq(lane_lo[16] | lane_hi[16])
+                go("RO3")
             with m.Case(S["RO3"]):
+                aw_half(Cat(C(0, 1), rs + 1), hr.data)
+                wr(hw, r_l0, Cat(C(0, 1), rs))
+                m.d.comb += hr.addr.eq(r_l1)
+                go("RO4")
+            with m.Case(S["RO4"]):
+                aw_half(Cat(C(1, 1), rs + 1), Mux(r_l1 == r_l0, Cat(C(0, 1), rs), hr.data))
+                wr(hw, r_l1, Cat(C(1, 1), rs))
+                nxt_c = Mux(r_e1, rs2, rs2 + 1)
+                with m.If(r_e1 | r_w2end):
+                    m.d.comb += ar_reg.eq(nxt_c)
+                    m.d.sync += rs.eq(nxt_c)
+                    with m.If(nxt_c == lstart):
+                        m.d.sync += rd.eq(lstart)
+                        go("RL0")
+                    with m.Else():
+                        go("RO1")
+                with m.Else():
+                    m.d.comb += ar_reg.eq(rs2 + 1)
+                    m.d.sync += [rwd.eq(rs2 + 1), rwd1.eq(rs2 + 2)]
+                    go("RO5")
+            with m.Case(S["RO5"]):          # scan the rest of a long clause for END
                 m.d.comb += ar_reg.eq(rwd1)
                 m.d.sync += [rwd.eq(rwd1), rwd1.eq(rwd1 + 1)]
                 with m.If(lane_lo[16] | lane_hi[16]):

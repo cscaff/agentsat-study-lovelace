@@ -59,18 +59,24 @@ static void load_clause(int *lits, int len) {
     freep = (a + 3 + len) & ~1;
 }
 
+/* profiling (cycle categories) */
+enum { P_LIT, P_VTRUE, P_VOTH, P_SCAN, P_MOVE, P_UNIT, P_AN, P_MIN, P_SORT, P_BUMP, P_BT, P_DEC, P_RED, P_WALK, P_N };
+static const char *pname[P_N] = {"trail-lit", "visit-true", "visit-other", "scan", "move", "unit", "analyze", "minimize", "sort", "bump", "backtrack", "decide", "reduce", "walk"};
+static i64 pc[P_N], nvis, nvis_true, nvis_bin;
 static int propagate(void) {
     while (qhead < tlen) {
         int p = trail[qhead], fl = p ^ 1;
-        cyc += 5;
+        cyc += 5; pc[P_LIT] += 5;
         u32 prev = 0, cur = heads[fl];
         while (cur) {
             int a = cur >> 1, w = cur & 1;
             u32 nx = arena[a + w];
             int other = arena[a + 3 - w] & LITMASK;
             int vo = litval(other);
-            cyc += 2;
-            if (vo == 1) { prev = cur; cur = nx; continue; }
+            cyc += 2; nvis++;
+            if (arena[a + 3] & END) nvis_bin++;
+            if (vo == 1) { pc[P_VTRUE] += 2; nvis_true++; prev = cur; cur = nx; continue; }
+            pc[P_VOTH] += 2; i64 cs0 = cyc;
             int found = 0, k = 2, l = 0; u32 wk = 0;
             if (!(arena[a + 3] & END)) {
                 cyc += 1;
@@ -82,7 +88,9 @@ static int propagate(void) {
                     k++;
                 }
             }
+            pc[P_SCAN] += cyc - cs0;
             if (found) {
+                pc[P_MOVE] += 5;
                 arena[a + 2 + w] = l;
                 arena[a + 2 + k] = fl | (wk & END);
                 if (prev == 0) heads[fl] = nx; else arena[(prev >> 1) + (prev & 1)] = nx;
@@ -92,7 +100,7 @@ static int propagate(void) {
             } else if (vo == -1) {
                 return a;
             } else {
-                assign(other, dl, a); cyc += 1;
+                assign(other, dl, a); cyc += 1; pc[P_UNIT] += 1;
                 prev = cur; cur = nx;
             }
         }
@@ -126,6 +134,7 @@ static void bump(int v) {
     if (stampctr == SMAX) renumber();
 }
 static void backtrack(int lvl) {
+    i64 cb0 = cyc;
     while (tlen) {
         int l = trail[tlen - 1], v = l >> 1;
         if (level[v] <= lvl) break;
@@ -135,6 +144,7 @@ static void backtrack(int lvl) {
         cyc += 3;
     }
     qhead = tlen; dl = lvl; cyc += 4;
+    pc[P_BT] += cyc - cb0;
 }
 
 /* ---------- experimental: recursive minimization, restart blocking, walk ---------- */
@@ -203,7 +213,9 @@ static void walk(i64 budget_cyc) {
 static int walk2, walkk = 1, reph, nreph, nred; static i64 last_walk_conf; static u32 xs;
 static u32 xnext(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
 static int wtab[64];
-static int walk_hw(void) {
+static int walk_hw_(void);
+static int walk_hw(void) { i64 c0 = cyc; int r = walk_hw_(); pc[P_WALK] += cyc - c0; return r; }
+static int walk_hw_(void) {
     i64 limit = (conflicts - last_walk_conf) << walk2;
     last_walk_conf = conflicts;
     if ((A >> 1) - (freep >> 1) < ((Ltot + m0) >> 1) + 4) { walk_skipped++; return 0; }
@@ -282,6 +294,7 @@ static void analyze(int confl) {
         c = reason[pv];
     }
     int uip = p ^ 1;
+    i64 cm0 = cyc;
     if (minimize) {
         /* local minimization: drop lit whose reason's other lits are all seen or level 0;
            recompute maxlvl/maxpos/lbd over kept lits (written compacted in place) */
@@ -316,6 +329,7 @@ static void analyze(int confl) {
         for (int i = 0; i < ntoclear; i++) mark[toclear[i]] = 0;
         ntoclear = 0;
     }
+    pc[P_MIN] += cyc - cm0; cm0 = cyc;
     if (sortbump && na <= 256) { /* merge-sort cost estimate: 2 cycles per element per pass */
         int lg = 0; while ((1 << lg) < na) lg++;
         cyc += 2 * na * lg; sum_na += na; }
@@ -324,7 +338,9 @@ static void analyze(int confl) {
             while (j >= 0 && stamp[analyzed[j]] > stamp[x]) { analyzed[j + 1] = analyzed[j]; j--; }
             analyzed[j + 1] = x; }
     }
+    pc[P_SORT] += cyc - cm0; cm0 = cyc;
     for (int i = 0; i < na; i++) { seen[analyzed[i]] = 0; bump(analyzed[i]); }
+    pc[P_BUMP] += cyc - cm0;
     if (lbd > 63) lbd = 63;
     last_lbd = lbd;
     if (nlearn == 1) { backtrack(0); assign(uip, 0, 0); cyc += 2; return; }
@@ -340,7 +356,7 @@ static void analyze(int confl) {
 }
 
 static void reduce(int lvl) {
-    reduces++;
+    reduces++; i64 cr0 = cyc;
     memset(heads, 0, sizeof(u32) * nheads);
     cyc += nheads;
     int s = BASE;
@@ -348,7 +364,7 @@ static void reduce(int lvl) {
         link_(s, arena[s + 2] & LITMASK, arena[s + 3] & LITMASK);
         int k = s + 3;
         while (!(arena[k] & END)) k++;
-        cyc += (k - s) / 2 + 6;
+        { int ln = k - s - 1; cyc += ln <= 4 ? 4 : 4 + (ln - 1) / 2; }   /* pipelined relink (RO1-RO4) */
         s = (k + 2) & ~1;
     }
     int d = s;
@@ -379,7 +395,7 @@ static void reduce(int lvl) {
         }
         s += ln;
     }
-    freep = d; qhead = 0;
+    freep = d; qhead = 0; pc[P_RED] += cyc - cr0;
 }
 
 int main(int argc, char **argv) {
@@ -489,7 +505,9 @@ int main(int argc, char **argv) {
             if ((A >> 1) - (freep >> 1) < (n >> 1) + 8) {
                 backtrack(0); emerg = emerg + 1 > 2 ? 2 : emerg + 1; reduce(emerg); continue;
             }
-            analyze(confl);
+            { i64 c0 = cyc, m0p = pc[P_MIN] + pc[P_SORT] + pc[P_BUMP] + pc[P_BT];
+              analyze(confl);
+              pc[P_AN] += (cyc - c0) - (pc[P_MIN] + pc[P_SORT] + pc[P_BUMP] + pc[P_BT] - m0p); }
             if (vsids) vinc /= vdecay;
             ema_fast += ((last_lbd << 16) - ema_fast) >> 5;
             ema_slow += ((last_lbd << 16) - ema_slow) >> 12;
@@ -521,7 +539,7 @@ int main(int argc, char **argv) {
                 if (walkpct) { walk((cyc - last_walk_cyc) * walkpct / 100); last_walk_cyc = cyc; } }
             continue;
         }
-        int v;
+        int v; i64 cd0 = cyc;
         if (vsids == 1 || (vsids == 2 && stable)) {
             v = 0;
             while (hsize) { int x = hpop(); cyc += 12; if (!val[x]) { v = x; break; } }
@@ -533,10 +551,12 @@ int main(int argc, char **argv) {
         }
         cyc += 3;
         if (!v) { res = "SAT"; break; }
-        search = v; search_stamp = stamp[v];
+        search = v; search_stamp = stamp[v]; pc[P_DEC] += cyc - cd0;
         dl++; decisions++;
         assign(2 * v + (1 - ((target && target != 9 && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
     }
+    if (getenv("PROF")) { fprintf(stderr, "PROF"); for (int i = 0; i < P_N; i++) fprintf(stderr, " %s=%.1f%%", pname[i], 100.0 * pc[i] / cyc);
+        fprintf(stderr, " | visits/conf=%.0f true=%.0f%% bin=%.0f%% cyc/conf=%lld\n", (double)nvis / (conflicts ? conflicts : 1), 100.0 * nvis_true / (nvis ? nvis : 1), 100.0 * nvis_bin / (nvis ? nvis : 1), conflicts ? cyc / conflicts : 0); }
     if (walkpct || walk2) fprintf(stderr, "walks %lld skipped %lld flips %lld\n", walks, walk_skipped, walkflips);
     if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,

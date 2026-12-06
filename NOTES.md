@@ -244,3 +244,16 @@ Ideas (scripts: /tmp/run1kx.sh, results in /tmp/kx_*):
 
 None passes the acceptance rule (no drop in solved, PAR-2 -1.5%). The HW is unchanged.
 The current setting (MODE=5000, WALK2=9, WALKK=4, no rephase) seems to be at a local optimum.
+
+### Round 12 (hw): profile + pipelined original-clause relink (branch r12-relink)
+Profile (C model, PROF=1 in tools/cmodel.c): the per-instance table is in the R12 report to the lead.
+- Separate original/learned watch heads (option a) CANNOT keep the search trajectory identical:
+  the watch-list visit order changes. So it was not built.
+- Built instead, search-identical: the reduce relinks original clauses in 4 cycles per clause instead of 8
+  (states RO1-RO4, forwarding when lit0 == lit1).
+- C model at a 300K-conflict cap on all 70 instances: identical conflicts, decisions and results.
+  Cycles -2.3% overall, -22% on 172/173/174/177/9947, -8% on 169.
+  1000 s seed 0: 19 solved / PAR-2 1483.9, identical to baseline.
+- SoC pnr at the 75 target: 77.6 and 76.1 MHz, below the 78 requirement.
+  Critical path: state FF -> ar_reg mux -> ar.addr -> arena output-mux select FF (24K arena).
+  So this is NOT merged into main.
