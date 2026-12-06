@@ -244,3 +244,27 @@ Ideas (scripts: /tmp/run1kx.sh, results in /tmp/kx_*):
 
 None passes the acceptance rule (no drop in solved, PAR-2 -1.5%). The HW is unchanged.
 The current setting (MODE=5000, WALK2=9, WALKK=4, no rephase) seems to be at a local optimum.
+
+### Round 12 (hw): speed profile; nothing merged (record: branch r12-relink, 1fbbd1c)
+Cycle share (%), C model, 24K arena, first 300K conflicts:
+
+| inst | trail-lit | visit-true | visit-other | scan | move | unit | analyze | minimize | sort | bump | backtrack | decide | reduce | walk | cyc/conf |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 018 | 1.6 | 24.0 | 2.7 | 7.3 | 5.3 | 0.2 | 7.4 | 3.8 | 10.4 | 5.2 | 1.3 | 0.6 | 1.2 | 28.8 | 2186 |
+| 001 | 3.5 | 7.7 | 3.8 | 11.6 | 6.0 | 0.7 | 8.5 | 2.5 | 14.3 | 5.3 | 2.3 | 0.4 | 0.8 | 32.3 | 5660 |
+| 023 | 1.5 | 5.0 | 2.7 | 23.8 | 5.1 | 0.3 | 8.8 | 6.5 | 19.5 | 7.3 | 1.2 | 0.7 | 2.3 | 15.4 | 4447 |
+| 154 | 7.5 | 8.8 | 7.4 | 11.1 | 9.6 | 1.7 | 9.1 | 2.9 | 13.8 | 5.0 | 5.4 | 0.4 | 1.6 | 15.5 | 6056 |
+| 5457 | 11.5 | 15.5 | 9.3 | 11.3 | 10.3 | 2.6 | 11.5 | 1.9 | 12.0 | 4.4 | 7.8 | 0.2 | 1.1 | 0.6 | 7880 |
+| 172 | 5.9 | 3.1 | 4.0 | 4.4 | 3.8 | 1.2 | 7.3 | 2.1 | 11.0 | 4.5 | 4.0 | 1.0 | 47.6 | 0.0 | 4127 |
+
+The sort share is the model's estimate, about 1.6x the real HW cost.
+172 thrashes in reduce: 8889 reduces in 300K conflicts, because the arena is nearly full of originals.
+
+- Dropped (a), separate original/learned watch heads: it changes the watch-visit order, so the search cannot stay identical.
+- Dropped the bump/sort speedup: the HW merge already does 1 element/cycle, and a faster bump saves about 1%.
+- Built a pipelined relink of original clauses (4 instead of 8 cycles per clause), search-identical.
+  - Cycles: -2.3% overall, -22% on the 172 family.
+  - 1000 s, seed 0: 19 / 1483.9, the same as baseline.
+  - SoC pnr: 76.1-77.6 MHz at the 75 target, below the 78 rule.
+    Critical path: state -> arena read-address mux -> arena output-mux select FF.
+  - Not merged; kept on branch r12-relink.
