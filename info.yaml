@@ -4,9 +4,9 @@ yaml_version: 1
 project:
   title: "Team Lovelace solver"
   author: "Team Lovelace"
-  description: "Sequential CDCL: 2WL watch lists threaded through a BRAM clause arena, 1UIP, VMTF, Luby restarts, LBD-based clause reduction."
+  description: "Sequential CDCL FSM: 2WL watch lists threaded through a 24K-word BRAM clause arena, 1UIP + minimization, VMTF (sorted bumps), focused(EMA)/stable(Luby) mode switching, LBD/used reduce with compaction, and probSAT walk rephasing in the free arena. No DSP."
   language: amaranth          # amaranth | verilog
-  clock_hz: 75000000          # design clock (PLL 600/8). SoC pnr Fmax 85.2 MHz at 75 target (registered-address BCP)
+  clock_hz: 75000000          # design clock (PLL 600/8). SoC pnr Fmax 79.5 MHz at 75 target (24K arena build)
   # include_dirs: []          # Verilog only: relative include directories
 
   disclosure:
@@ -14,7 +14,7 @@ project:
     models: ["claude-opus-5-5"]
     harness: "Claude Code (agent team)"
 
-  # methods_paper: docs/paper.pdf   # optional: enters the Methods Award
+  methods_paper: docs/paper.pdf     # optional: enters the Methods Award (source: docs/paper.md)
 
 username:
   # top_module: Entry         # only needed if more than one module matches

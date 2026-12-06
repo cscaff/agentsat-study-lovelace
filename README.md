@@ -1,3 +1,19 @@
+# Team Lovelace — FPGA CDCL SAT solver (AgentSAT entry)
+
+A complete CDCL SAT solver for the Lattice ECP5-85F, written in Amaranth by Claude Code agents
+(method: agent-generated). Design summary, method and results: [docs/paper.md](docs/paper.md)
+(PDF: docs/paper.pdf). Working notes for every design round: [NOTES.md](NOTES.md). Submission
+history with board results: [LOG.md](LOG.md).
+
+- `solver.py`: the solver (parameters at the top: VB, AW, ADEPTH, walk and restart settings).
+- `tools/model.py`, `tools/cmodel.c`: bit-exact golden models (identical conflict counts to RTL).
+- `tests/`: RTL-vs-model-vs-pysat tests, abort/reproducibility test, fuzzers.
+- `tools/ref_solve.py`, `tools/reference_all.csv`: software reference (CaDiCaL via pysat), development only.
+
+The original template README follows.
+
+---
+
 # AgentSAT entry template (Amaranth)
 
 A starting point for an entry to AgentSAT, the Field Programmable Satisfiability Competition: a SAT solver that runs entirely in the fabric of a Lattice ECP5-85F. This template gives you the interface the competition runner expects. You write the solver.

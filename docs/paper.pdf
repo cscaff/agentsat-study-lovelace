@@ -1,0 +1,285 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 3714 >>
+stream
+BT
+11.5 TL
+54 738 Td
+/F2 9 Tf (A model-locked agent workflow for an FPGA CDCL solver) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (Team Lovelace. Entry built by Claude Code agents \(claude-opus-5-5\); no human wrote design) Tj T*
+/F1 9 Tf (code.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (Abstract) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (We describe how a small team of LLM agents \(one lead, one hardware engineer\) designed,) Tj T*
+/F1 9 Tf (verified) Tj T*
+/F1 9 Tf (and tuned a complete CDCL SAT solver for the Lattice ECP5-85F in about four days and under) Tj T*
+/F1 9 Tf ($250 of) Tj T*
+/F1 9 Tf (model tokens. The central method is *model locking*: every hardware change was first made in) Tj T*
+/F1 9 Tf (a) Tj T*
+/F1 9 Tf (bit-exact software model \(Python golden model, then a C port\) whose conflict counts are) Tj T*
+/F1 9 Tf (identical) Tj T*
+/F1 9 Tf (to the RTL simulation. That lock let the agents run hundreds of full-length experiments in) Tj T*
+/F1 9 Tf (software, accept or reject a change by a fixed rule decided in advance, and send a design to) Tj T*
+/F1 9 Tf (the) Tj T*
+/F1 9 Tf (board only once it had passed. The most useful lesson came from the board itself: on the 200) Tj T*
+/F1 9 Tf (s) Tj T*
+/F1 9 Tf (public set, single runs differ by about +/-2 solved instances from search-path noise alone.) Tj T*
+/F1 9 Tf (The) Tj T*
+/F1 9 Tf (sound decisions were the ones made on multi-seed, 1000 s software runs.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (1. The solver) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (A single sequential finite-state machine in Amaranth \(`solver.py`, about 1400 lines\), with) Tj T*
+/F1 9 Tf (no DSP.) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (- **Clause store.** An arena of 36-bit BRAM words \(24K words, 48 BRAM\). A clause is laid out) Tj T*
+/F1 9 Tf (  as) Tj T*
+/F1 9 Tf (  `{lit1,lit0}`, `{next1,next0}`, then its remaining literals. Two-watched-literal lists are) Tj T*
+/F1 9 Tf (  threaded) Tj T*
+/F1 9 Tf (  through the per-clause next pointers, so there is no separate watch memory.) Tj T*
+/F1 9 Tf (  - Learned clauses carry a header `{used, lbd}`.) Tj T*
+/F1 9 Tf (  - Deletion is LBD/used based, with compaction and full watch relinking.) Tj T*
+/F1 9 Tf (  - An emergency reduce runs when the arena is short of space; its last resort drops all) Tj T*
+/F1 9 Tf (    learned) Tj T*
+/F1 9 Tf (    clauses, which keeps progress when the arena is nearly full.) Tj T*
+/F1 9 Tf (- **Search.**) Tj T*
+/F1 9 Tf (  - 1UIP analysis with local minimization.) Tj T*
+/F1 9 Tf (  - VMTF decisions. Bumps are applied in stamp order by a small hardware merge sort.) Tj T*
+/F1 9 Tf (  - Phase saving.) Tj T*
+/F1 9 Tf (  - Restarts alternate between a focused mode \(glucose-style EMA\) and a stable mode \(Luby,) Tj T*
+/F1 9 Tf (    unit 512\).) Tj T*
+/F1 9 Tf (    The first switch is at 5000 conflicts and each phase doubles.) Tj T*
+/F1 9 Tf (- **Walk rephasing.** Every 4th periodic reduce runs a probSAT local search over the) Tj T*
+/F1 9 Tf (  original clauses.) Tj T*
+/F1 9 Tf (  - The occurrence lists and the unsat list are built in the free part of the arena; the) Tj T*
+/F1 9 Tf (    walk is) Tj T*
+/F1 9 Tf (    skipped if they do not fit.) Tj T*
+/F1 9 Tf (  - It uses xorshift32, a 64-entry LUTRAM break-weight table, and a shift-add multiply for) Tj T*
+/F1 9 Tf (    weighted) Tj T*
+/F1 9 Tf (    choice.) Tj T*
+/F1 9 Tf (  - The budget is 512 occurrence visits per conflict since the last walk.) Tj T*
+/F1 9 Tf (  - The best assignment found becomes the saved phases, then a keep-all reduce relinks the) Tj T*
+/F1 9 Tf (    watches.) Tj T*
+/F1 9 Tf (- **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state,) Tj T*
+/F1 9 Tf (  so) Tj T*
+/F1 8 Tf (page 1 of 4) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 3823 >>
+stream
+BT
+11.5 TL
+54 738 Td
+/F1 9 Tf (  cycle counts are identical on re-solve. This is checked by tests.) Tj T*
+/F1 9 Tf (- **Timing.** Every arena read address comes from a register \(a PCA/PCB/PCC pipeline in) Tj T*
+/F1 9 Tf (  BCP\). This) Tj T*
+/F1 9 Tf (  change alone moved Fmax from about 65 to about 80-85 MHz. Clock: 75 MHz. Resources \(SoC) Tj T*
+/F1 9 Tf (  baseline) Tj T*
+/F1 9 Tf (  subtracted\): about 9.6k LUT, 2.6k FF, 68 BRAM, 0 DSP; chip_share is about 0.118.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (2. The method) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (2.1 Roles and cost control) Tj T*
+/F1 9 Tf (- **Lead agent.** Owns reference data, the experiment queue, submissions, the logs, and all) Tj T*
+/F1 9 Tf (  accept/reject decisions.) Tj T*
+/F1 9 Tf (- **Hardware agent.** Owns the RTL, the models and the tests.) Tj T*
+/F1 9 Tf (- **Rounds.** Work ran in capped rounds, each with a dollar cap of $10-40, a goal and an) Tj T*
+/F1 9 Tf (  acceptance) Tj T*
+/F1 9 Tf (  rule written down before any result existed. Between rounds the hardware agent was idle.) Tj T*
+/F1 9 Tf (  The lead) Tj T*
+/F1 9 Tf (  polled about once an hour, and long simulations ran in the background without the agent) Tj T*
+/F1 9 Tf (  polling) Tj T*
+/F1 9 Tf (  them.) Tj T*
+/F1 9 Tf (- **Spend.** About $205 for the whole study up to the final design freeze. The early) Tj T*
+/F1 9 Tf (  unconstrained) Tj T*
+/F1 9 Tf (  phase ran at about $5/h; after capping, the average was about $3/h.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (2.2 Model locking) Tj T*
+/F1 9 Tf (1. `tools/model.py` is a cycle-faithful Python model of the FSM's algorithm. The tests) Tj T*
+/F1 9 Tf (compare RTL) Tj T*
+/F1 9 Tf (   simulation, model and pysat on the same instances: same SAT/UNSAT result, same conflict) Tj T*
+/F1 9 Tf (   count, and) Tj T*
+/F1 9 Tf (   for the abort test, the same cycle count.) Tj T*
+/F1 9 Tf (2. `tools/cmodel.c` is a C port of the model, about 100x faster. Its conflict counts are) Tj T*
+/F1 9 Tf (identical to) Tj T*
+/F1 9 Tf (   the Python model, and its cycle estimates are calibrated against RTL simulation to within) Tj T*
+/F1 9 Tf (   about 5%.) Tj T*
+/F1 9 Tf (   Environment toggles expose every heuristic \(walk shift and period, mode length, seeds,) Tj T*
+/F1 9 Tf (   rephase) Tj T*
+/F1 9 Tf (   variants, arena depth, profiling\).) Tj T*
+/F1 9 Tf (3. A heuristic idea is implemented first as a C-model toggle and evaluated on all 70 public) Tj T*
+/F1 9 Tf (   instances at the real clock. Only ideas that pass are ported to RTL. The port is then) Tj T*
+/F1 9 Tf (   checked by) Tj T*
+/F1 9 Tf (   comparing conflict counts against the model, by fuzzing \(random CNFs, small arenas,) Tj T*
+/F1 9 Tf (   forced) Tj T*
+/F1 9 Tf (   frequent reduces and walks\), and by an SoC place-and-route Fmax check with margin.) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (The lock turns an LLM's main weakness, plausible but unverified changes, into a checkable) Tj T*
+/F1 9 Tf (property.) Tj T*
+/F1 9 Tf (Any divergence between RTL and model is a bug and is found mechanically.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (2.3 Acceptance rules) Tj T*
+/F1 9 Tf (- A search change must win on *several seeds* at the final round's *T = 1000 s*: average) Tj T*
+/F1 9 Tf (  solved must) Tj T*
+/F1 9 Tf (  not drop, and PAR-2 must improve by at least 1.5%.) Tj T*
+/F1 9 Tf (- A pure speed change must keep the search trajectory identical \(same conflicts, decisions) Tj T*
+/F1 9 Tf (  and) Tj T*
+/F1 9 Tf (  learned clauses\), so only cycles change.) Tj T*
+/F1 9 Tf (- Fmax at the 75 MHz target must be at least about 78 MHz. The official flow allows timing) Tj T*
+/F1 9 Tf (  failures, so an over-clocked build would run and could return wrong answers.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (3. What the hardware and the board taught us) Tj T*
+/F1 8 Tf (page 2 of 4) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 3731 >>
+stream
+BT
+11.5 TL
+54 738 Td
+/F1 9 Tf () Tj T*
+/F1 9 Tf (1. **Search, not speed, was the limit.** At about 1.3-7.9k cycles per conflict, the hard) Tj T*
+/F1 9 Tf (public) Tj T*
+/F1 9 Tf (   instances needed 12-100x more conflicts than CaDiCaL. A 1.3x BCP speedup was worth almost) Tj T*
+/F1 9 Tf (   nothing.) Tj T*
+/F1 9 Tf (   The probSAT walk gave a large jump instead: in the C model at 1000 s, 13 to 16 solved on) Tj T*
+/F1 9 Tf (   the 48) Tj T*
+/F1 9 Tf (   instances that fit. On the board, submissions 5-7 went from 13 to 16 solved.) Tj T*
+/F1 9 Tf (2. **Fmax is a routing problem.** Adding the walk dropped Fmax from about 85 to about 65 MHz) Tj T*
+/F1 9 Tf (because) Tj T*
+/F1 9 Tf (   of BRAM-data-to-BRAM-address paths. Registering every arena address restored about 85 MHz) Tj T*
+/F1 9 Tf (   for) Tj T*
+/F1 9 Tf (   about 3% more cycles. Fmax differs by up to about 15% between place-and-route runs, which) Tj T*
+/F1 9 Tf (   is why) Tj T*
+/F1 9 Tf (   we keep the margin rule.) Tj T*
+/F1 9 Tf (3. **Board noise is large at 200 s.** Moving from a 16K-word to a 24K-word arena admits two) Tj T*
+/F1 9 Tf (easy) Tj T*
+/F1 9 Tf (   instances. The C model predicted +1 solved at 200 s, but the board scored -1: it gained) Tj T*
+/F1 9 Tf (   100 and 196) Tj T*
+/F1 9 Tf (   and lost 009, 059 and e234, all of which finish near the limit. At 1000 s over 3 seeds) Tj T*
+/F1 9 Tf (   the same) Tj T*
+/F1 9 Tf (   change is a robust +3.6 solved \(19.3 vs 15.7\) and -5.8% PAR-2, so we kept it for the) Tj T*
+/F1 9 Tf (   final. A) Tj T*
+/F1 9 Tf (   single board run is a sample, not a measurement.) Tj T*
+/F1 9 Tf (4. **The tuning optimum is flat.** Round 11 tried three ideas at 1000 s: an earlier mode) Tj T*
+/F1 9 Tf (switch,) Tj T*
+/F1 9 Tf (   rarer and longer walks, and best-trail rephasing. None passed. Round 12 profiled cycles) Tj T*
+/F1 9 Tf (   per) Tj T*
+/F1 9 Tf (   conflict and found BCP at 25-60% and analysis at 30-45%; one instance spent 48% of its) Tj T*
+/F1 9 Tf (   time in) Tj T*
+/F1 9 Tf (   reduce. The search-identical relink speedup we built \(-22% cycles on that family\) did not) Tj T*
+/F1 9 Tf (   change) Tj T*
+/F1 9 Tf (   any 1000 s outcome and cost Fmax margin, so it was not merged.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (4. Ablations \(C model unless noted\)) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (| Change \(all else fixed\) | Solved | Setting |) Tj T*
+/F1 9 Tf (|---|---|---|) Tj T*
+/F1 9 Tf (| no walk -> walk at every reduce | 13 -> 16 | 1000 s, 48 fitting instances |) Tj T*
+/F1 9 Tf (| walk shift 8, every reduce -> shift 9, every 4th | 13 -> 14.7 \(3 seeds\) | 200 s |) Tj T*
+/F1 9 Tf (| 16K -> 24K arena | 15.7 -> 19.3 \(3 seeds\) | 1000 s, 70 instances |) Tj T*
+/F1 9 Tf (| 24K -> 32K arena | 19 -> 17 \(seed 0\) | 1000 s |) Tj T*
+/F1 9 Tf (| v1 -> v2 \(minimization, EMA, sorted bumps\) | 10 -> 12 | board, 200 s |) Tj T*
+/F1 9 Tf (| + focused/stable mode switching | 12 -> 13 | board, 200 s |) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive) Tj T*
+/F1 9 Tf (minimization) Tj T*
+/F1 9 Tf (with restart blocking; CaDiCaL-like rephase cycles; target phases; dense 3-literals-per-word) Tj T*
+/F1 9 Tf (layout.) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (We did not ablate the *agent method* itself, for example a run without model locking, so we) Tj T*
+/F1 9 Tf (make no) Tj T*
+/F1 9 Tf (quantitative claim about it. On the board, all 8 public-set entries returned no wrong) Tj T*
+/F1 9 Tf (answer.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (5. Generality) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (Model locking, pre-registered acceptance rules and capped rounds do not depend on SAT or on) Tj T*
+/F1 9 Tf (this) Tj T*
+/F1 8 Tf (page 3 of 4) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 1480 >>
+stream
+BT
+11.5 TL
+54 738 Td
+/F1 9 Tf (chip. They apply to any accelerator whose behaviour can be stated as a deterministic) Tj T*
+/F1 9 Tf (algorithm.) Tj T*
+/F1 9 Tf (The two hardware lessons generalise to any BRAM-centred ECP5 design: registered addresses) Tj T*
+/F1 9 Tf (for Fmax,) Tj T*
+/F1 9 Tf (and an Fmax margin rule when the toolchain allows timing failures.) Tj T*
+/F1 9 Tf () Tj T*
+/F2 9 Tf (6. Reproducibility) Tj T*
+/F1 9 Tf () Tj T*
+/F1 9 Tf (- **Repository contents.** The repository is public. It holds the full RTL, both models,) Tj T*
+/F1 9 Tf (  tests,) Tj T*
+/F1 9 Tf (  fuzzers, reference-solver scripts and results \(`tools/reference_all.csv`\), and working) Tj T*
+/F1 9 Tf (  notes) Tj T*
+/F1 9 Tf (  \(`NOTES.md`\) recording every round's commands, numbers and decisions. `LOG.md` records) Tj T*
+/F1 9 Tf (  every) Tj T*
+/F1 9 Tf (  submission with its commit and board result.) Tj T*
+/F1 9 Tf (- **Seeds.** The walk RNG seed is fixed \(0x12345678\). The C-model seed variants are selected) Tj T*
+/F1 9 Tf (  by the) Tj T*
+/F1 9 Tf (  `SEED` environment variable.) Tj T*
+/F1 9 Tf (- **Costs.**) Tj T*
+/F1 9 Tf (  - Model tokens: about $205 up to the design freeze \(API-price accounting from the study) Tj T*
+/F1 9 Tf (    budget\).) Tj T*
+/F1 9 Tf (  - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.) Tj T*
+/F1 9 Tf (  - Boards: 8 public-set entries of about 1-2 board-hours each on the competition runner.) Tj T*
+/F1 8 Tf (page 4 of 4) Tj
+ET
+endstream
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000134 00000 n 
+0000000202 00000 n 
+0000000275 00000 n 
+0000000411 00000 n 
+0000004177 00000 n 
+0000004313 00000 n 
+0000008188 00000 n 
+0000008325 00000 n 
+0000012109 00000 n 
+0000012247 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R >>
+startxref
+13780
+%%EOF
