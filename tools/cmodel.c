@@ -511,7 +511,8 @@ int main(int argc, char **argv) {
                 if (walk2) {
                     nred++;
                     char act = 'W';
-                    if (reph) { static const char *cyc6 = "OWIWBW"; act = cyc6[nreph++ % 6]; }
+                    if (reph == 1) { static const char *cyc6 = "OWIWBW"; act = cyc6[nreph++ % 6]; }
+                    else if (reph == 2) { if (nred % walkk == 0) act = (nreph++ & 1) ? 'B' : 'W'; else act = '-'; }
                     if (act == 'W') { if (nred % walkk == 0 && walk_hw()) reduce(3); }
                     else if (act == 'O') { for (int x = 1; x <= n; x++) phase[x] = 0; cyc += n; }
                     else if (act == 'I') { for (int x = 1; x <= n; x++) phase[x] = 1; cyc += n; }
