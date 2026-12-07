@@ -268,3 +268,9 @@ The sort share is the model's estimate, about 1.6x the real HW cost.
   - SoC pnr: 76.1-77.6 MHz at the 75 target, below the 78 rule.
     Critical path: state -> arena read-address mux -> arena output-mux select FF.
   - Not merged; kept on branch r12-relink.
+
+### Round 13 (hw, started 2026-12-07 23:00 UTC, cap $35)
+After the organizers' reminder (don't idle while budget remains), the lead started one more capped search round, using the same 1000 s multi-seed acceptance rule.
+- A: vivification of learned clauses at reduce.
+- B: reduce tiers/schedule (KEEP_LBD=3, tier-2 used LBD<=6, a longer reduce interval when the arena is full of originals).
+The C-model screen ends by 2026-12-08 22:00. An RTL port happens only if an idea passes, with a tagged build by 2026-12-09 06:00. Otherwise the final entry stays submission-10 (9645696).
