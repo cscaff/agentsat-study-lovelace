@@ -1758,6 +1758,9 @@ class Solver(Elaboratable):
                     go("SA3")
             with m.Case(S["SA3"]):                      # row literal sy_l at position sy_p
                 v = var(sy_l)
+                nw2 = Signal(AW + 1)
+                m.d.comb += [nw2.eq(Mux(sy_first, sy_c + 2, sy_w + 1)),
+                             ar_reg.eq(nw2)]               # unconditional (timing)
                 with m.If((str_.data != SMAX) | (sy_rb + sy_p > n)):
                     go("VINIT")
                 with m.Else():
@@ -1777,8 +1780,6 @@ class Solver(Elaboratable):
                         m.d.sync += sy_lane.eq(1)
                         go("SA2")
                     with m.Else():
-                        nw2 = Mux(sy_first, sy_c + 2, sy_w + 1)
-                        m.d.comb += ar_reg.eq(nw2)
                         m.d.sync += [sy_w.eq(nw2), sy_first.eq(0), sy_lane.eq(0)]
                         go("SA1")
             with m.Case(S["SAE"]):
