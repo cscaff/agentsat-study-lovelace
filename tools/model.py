@@ -26,7 +26,10 @@ BASE = 2
 class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
-                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=9, walk_k=4):
+                 keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=9, walk_k=4,
+                 xor=1, xor_cap=1 << 24):
+        self.xor, self.xor_cap = xor, xor_cap
+        self.xor_rows = 0
         self.walk_k = walk_k     # walk at every walk_k-th periodic reduce
         self.nred = 0
         # walk_shift > 0: probSAT walk at periodic reduces, tick budget
@@ -450,6 +453,88 @@ class Model:
             self.trace.append(('walkend', len(unsat), bestnu, ticks, self.xs, limit))
         return True
 
+    # ---- XOR detection + GF(2) elimination pre-pass (hardware algorithm)
+    def xor_ge(self):
+        """True iff the XOR constraints found among the stored original clauses are
+        inconsistent (=> UNSAT).  Mirrors the hardware pass exactly:
+        - candidate c: 2 <= len <= 5, distinct variables;
+        - matches d: clauses containing c's smallest variable, same length, distinct
+          variables, all in c's variable set; pattern = sign bits in c's literal order;
+        - c is skipped if a match with a lower address has c's negation parity;
+        - a row is emitted if all 2^(k-1) patterns of c's parity are present,
+          rhs = 1 - parity (bit 0), bit v = variable v;
+        - rows are eliminated in emission order by their lowest set variable bit;
+          each step costs W = ceil((n+1)/32) word-ops; the pass gives up (no claim)
+          after xor_cap word-ops or when the next row does not fit in the arena."""
+        A_w = self.A >> 1
+        free_w = self.free >> 1
+        m0 = len(self.orig)
+        if A_w - free_w < ((self.ol_lits + m0) >> 1) + 4:
+            return False
+        n = self.n
+        W = (n + 1 + 31) >> 5
+        mb = free_w + ((self.ol_lits + 1) >> 1) + 1
+        cl = [[self.arena[a + 2 + i] & LITMASK for i in range(ln)] for a, ln in self.orig]
+        byvar = {}
+        for j, c in enumerate(cl):
+            for l in c:
+                byvar.setdefault(l >> 1, []).append(j)
+        piv = {}
+        prow = 0
+        ops = 0
+        for j, c in enumerate(cl):
+            k = len(c)
+            vs = [l >> 1 for l in c]
+            if k < 2 or k > 5 or len(set(vs)) != k:
+                continue
+            par = sum(l & 1 for l in c) & 1
+            mask = 0
+            dup = False
+            for jj in byvar[min(vs)]:
+                d = cl[jj]
+                if len(d) != k:
+                    continue
+                dv = [l >> 1 for l in d]
+                if len(set(dv)) != k or any(v not in vs for v in dv):
+                    continue
+                pat = 0
+                for l in d:
+                    pat |= (l & 1) << vs.index(l >> 1)
+                mask |= 1 << pat
+                if jj < j and (bin(pat).count('1') & 1) == par:
+                    dup = True
+            if dup:
+                continue
+            req = 0
+            for pt in range(1 << k):
+                if (bin(pt).count('1') & 1) == par:
+                    req |= 1 << pt
+            if mask & req != req:
+                continue
+            if mb + (prow + 1) * W > A_w:
+                return False
+            self.xor_rows += 1
+            row = 1 - par
+            for v in vs:
+                row |= 1 << v
+            while True:
+                vb = row & ~1
+                if vb == 0:
+                    if row & 1:
+                        return True
+                    break
+                col = (vb & -vb).bit_length() - 1
+                if col in piv:
+                    ops += W
+                    if ops > self.xor_cap:
+                        return False
+                    row ^= piv[col]
+                else:
+                    piv[col] = row
+                    prow += 1
+                    break
+        return False
+
     # ---- reduce (at level 0)
     def reduce(self, level=0):
         # level 0: keep used or low-LBD; 1: keep low-LBD; 2: drop all learned
@@ -494,6 +579,8 @@ class Model:
         if self.reject:
             return 'REJECT'
         if self.unsat:
+            return 'UNSAT'
+        if self.xor and self.xor_ge():
             return 'UNSAT'
         while True:
             confl = self.propagate()
