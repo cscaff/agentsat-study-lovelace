@@ -290,3 +290,8 @@ Baseline (solved / PAR-2 at 2000 s): seed 0 19 / 1484, seed 1 19 / 1481, seed 2 
   A first version had a bug: the scan pointer survived compaction. It was fixed before the 1000 s run.
 - Nothing passed, so RTL is unchanged.
 - 2026-12-08 06:00 lead: round 13 is closed and no idea passed. The final entry stays submission-10 (9645696: 24K arena, 75 MHz, paper attached). Don't re-tag for paper-only changes: a resubmission risks another platform error and gains nothing. hw is paused.
+
+### Round 14 (hw, cap $45): XOR + Gaussian elimination pre-pass (started 2026-12-08 08:30)
+- Trigger: Shannon jumped to 26 solved / score 295.039. Our analysis (tools/xor/ge_check.py, k=2..5 XORs, shuffled clauses) found 5 public UNKNOWN instances that GF(2) elimination alone proves UNSAT: MRB0-001, 017, 084, 088, 089. k=2 XORs are needed for 001 and 084.
+- Other XOR-heavy instances (094, 129, 130, 171, 186, 195, 148, MRB1-5457) are consistent systems mixed with ordinary clauses, so GE alone doesn't solve them.
+- Plan: a pre-pass that only proves UNSAT, so search is unchanged otherwise. Model parity, pysat fuzz, pnr. Commit ready by 2026-12-09 04:00; the lead tags it.
