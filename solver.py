@@ -1521,6 +1521,7 @@ class Solver(Elaboratable):
                     go("XC3")
             with m.Case(S["XC3"]):
                 m.d.sync += xlit[4].eq(lane_lo[:LW])
+                m.d.comb += ar_reg.eq(xc2 + 2)      # unconditional (timing)
                 with m.If(lane_lo[16]):
                     m.d.sync += [xk.eq(5), xnext.eq(xc2 + 2)]
                     go("XC4")
@@ -1529,7 +1530,6 @@ class Solver(Elaboratable):
                     go("XC0")
                 with m.Else():
                     m.d.sync += [rwd.eq(xc2 + 2), rwd1.eq(xc2 + 3)]
-                    m.d.comb += ar_reg.eq(xc2 + 2)
                     go("XCS")
             with m.Case(S["XCS"]):          # skip a long clause: scan for END
                 m.d.comb += ar_reg.eq(rwd1)
