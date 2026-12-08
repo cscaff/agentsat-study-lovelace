@@ -295,3 +295,33 @@ Baseline (solved / PAR-2 at 2000 s): seed 0 19 / 1484, seed 1 19 / 1481, seed 2 
 - Trigger: Shannon jumped to 26 solved / score 295.039. Our analysis (tools/xor/ge_check.py, k=2..5 XORs, shuffled clauses) found 5 public UNKNOWN instances that GF(2) elimination alone proves UNSAT: MRB0-001, 017, 084, 088, 089. k=2 XORs are needed for 001 and 084.
 - Other XOR-heavy instances (094, 129, 130, 171, 186, 195, 148, MRB1-5457) are consistent systems mixed with ordinary clauses, so GE alone doesn't solve them.
 - Plan: a pre-pass that only proves UNSAT, so search is unchanged otherwise. Model parity, pysat fuzz, pnr. Commit ready by 2026-12-09 04:00; the lead tags it.
+
+### Round 14 (hw): XOR detection + GF(2) elimination pre-pass (default on, XOR=True)
+Runs once after load, before CDCL. It can only prove UNSAT; if the XOR system is consistent, CDCL runs unchanged.
+Algorithm (identical in tools/model.py xor_ge, tools/cmodel.c xor_ge, solver.py states XW0..XEND):
+- Occurrence lists come from the walk's count/fill passes (xmode).
+- Candidate c: original clause with 2..5 literals and distinct variables.
+- Scan the occurrence lists of both literals of c's smallest variable. A match d has the same length,
+  distinct variables, and all its variables in c's set. Its pattern = sign bits in c's literal order.
+- c is skipped if a match with a lower address has c's negation parity (dedup).
+- Emit a row if all 2^(k-1) patterns of that parity are present; rhs = 1 - parity.
+- Rows are W = (n+32)>>5 words of 32 bits (bit v = var v, bit 0 = rhs), stored in the free arena after the
+  occurrence lists. They are eliminated in emission order by their lowest variable bit, with the pivot
+  row address per variable kept in the reason memory (cleared first).
+  An all-zero row with rhs = 1 means UNSAT (res=2).
+- No claim (fall back to CDCL) if: the occurrence lists don't fit, the next row doesn't fit,
+  or more than 2^24 word-ops are used.
+- Afterwards a keep-all reduce (rlevel 3) rebuilds the watch lists. They are identical to load-time
+  lists, so the search is unchanged.
+Checks:
+- tools/fuzz_xor.py: 4200 random XOR systems vs pysat, all agree; 811 GE-UNSAT.
+  Systems are consistent and inconsistent, k=2..5, with shuffled clauses, permuted literal order,
+  duplicates, almost-XOR groups and extra clauses.
+- tests/test_xor.py plus extra batches: 122 instances in RTL sim; results and conflict counts equal the
+  model and pysat. This includes an aw=8 case where the space checks fail. The full pytest suite passes.
+- RTL sim full-size: MRB0-017 UNSAT in 20.5K cycles, MRB0-088 UNSAT in 65.4K cycles.
+- C model, 1000 s, seed 0, 24K arena: 24 solved / PAR-2 1341.1 (baseline 19 / 1484, -9.6%).
+  The only changes are +UNSAT on 001, 017, 084, 088, 089.
+Resources (SoC subtracted): ~12.0k LUT, 3.1k FF, 68 BRAM, 0 DSP.
+SoC pnr at the 75 target over four runs of the final design: 66.7, 82.3, 81.1, 78.7 MHz.
+Large run-to-run variance; one run fell below 75.
