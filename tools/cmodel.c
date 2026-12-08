@@ -409,12 +409,24 @@ static void vivify(void) {
 }
 
 /* value-symmetry breaking pre-pass: mirrors tools/model.py sym_units (see there for soundness) */
+static i64 sym_steps;
+static int sym_lookup(int la, int lb) {   /* 1 found, 0 not, -1 cap */
+    u32 cur = heads[la];
+    while (cur) {
+        if (++sym_steps > (1 << 24)) return -1;
+        int ca = cur >> 1, w = cur & 1;
+        cyc += 3;
+        if ((arena[ca + 3] & END) && (int)(arena[ca + 3 - w] & LITMASK) == lb) return 1;
+        cur = arena[ca + w];
+    }
+    return 0;
+}
 static int sym_units(void) {
     if (unsat_f || tlen) return 0;
     for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) clits[cstart[j] + i] = arena[cbase[j] + 2 + i] & LITMASK;
     int *rowb = malloc(sizeof(int) * (n + 1)), *colv = malloc(sizeof(int) * (n + 1)), *vat = malloc(sizeof(int) * (n + 1));
     for (int v = 0; v <= n; v++) rowb[v] = -1;
-    int rb = 0, Cn = 0, ok = 1; i64 steps = 0;
+    int rb = 0, Cn = 0, ok = 1; sym_steps = 0;
     cyc += n;
     for (int j = 0; j < m0 && ok; j++) {
         int *c = &clits[cstart[j]], k = clen[j];
@@ -426,34 +438,47 @@ static int sym_units(void) {
                 rowb[v] = rb; colv[v] = p; vat[rb + p] = v;
             }
             if (!ok) break;
-            if (Cn == 0) { if (k < 3) ok = 0; Cn = k; } else if (k != Cn) ok = 0;
+            if (Cn == 0) { if (k < 2) ok = 0; Cn = k; } else if (k != Cn) ok = 0;
             rb += Cn;
         } else if (k != 2 || !(c[1] & 1)) ok = 0;
     }
     if (ok && (Cn == 0 || rb != n)) ok = 0;
-    for (int j = 0; j < m0 && ok; j++) {
+    if (!ok) goto out;
+    int R = n / Cn, colmode = Cn >= 3;
+    for (int j = 0; j < m0 && colmode; j++) {
         int *c = &clits[cstart[j]];
         if (!(c[0] & 1)) continue;
         int a = c[0] >> 1, b = c[1] >> 1;
         cyc += 8;
-        if (colv[a] != colv[b] || rowb[a] == rowb[b]) { ok = 0; break; }
+        if (colv[a] != colv[b] || rowb[a] == rowb[b]) { colmode = 0; break; }
         int c2 = colv[a] + 1; if (c2 == Cn) c2 = 0;
-        int la = 2 * vat[rowb[a] + c2] + 1, lb = 2 * vat[rowb[b] + c2] + 1, found = 0;
-        u32 cur = heads[la];
-        while (cur) {
-            if (++steps > (1 << 24)) { ok = 0; break; }
-            int ca = cur >> 1, w = cur & 1;
-            cyc += 3;
-            if ((arena[ca + 3] & END) && (int)(arena[ca + 3 - w] & LITMASK) == lb) { found = 1; break; }
-            cur = arena[ca + w];
-        }
-        if (!found) ok = 0;
+        int f = sym_lookup(2 * vat[rowb[a] + c2] + 1, 2 * vat[rowb[b] + c2] + 1);
+        if (f < 0) goto out;
+        if (f == 0) colmode = 0;
     }
-    if (ok) {
-        int R = n / Cn;
+    if (colmode) {
         for (int i = 0; i < R && i < Cn - 1; i++)
             for (int j = i + 1; j < Cn; j++) { assign(2 * vat[i * Cn + j] + 1, 0, 0); sym_n++; cyc += 2; }
+        goto out;
     }
+    if (R < 2) goto out;
+    for (int j = 0; j < m0; j++) {
+        int *c = &clits[cstart[j]];
+        if (!(c[0] & 1)) continue;
+        int a = c[0] >> 1, b = c[1] >> 1;
+        for (int sg = 0; sg < 2; sg++) {
+            int ra = rowb[a], rbb = rowb[b];
+            if (sg == 0) { ra = ra == 0 ? Cn : (ra == Cn ? 0 : ra); rbb = rbb == 0 ? Cn : (rbb == Cn ? 0 : rbb); }
+            else { ra = ra + Cn == n ? 0 : ra + Cn; rbb = rbb + Cn == n ? 0 : rbb + Cn; }
+            cyc += 8;
+            if (sym_lookup(2 * vat[ra + colv[a]] + 1, 2 * vat[rbb + colv[b]] + 1) != 1) goto out;
+        }
+    }
+    for (int col = 0; col < Cn; col++) if (sym_lookup(2 * vat[col] + 1, 2 * vat[Cn + col] + 1) != 1) goto out;
+    for (int i = 0; i < R; i++)
+        for (int col = 0; col < Cn; col++)
+            if (col < i || col + R > Cn + i) { assign(2 * vat[i * Cn + col] + 1, 0, 0); sym_n++; cyc += 2; }
+out:
     free(rowb); free(colv); free(vat);
     return 0;
 }
