@@ -328,3 +328,4 @@ Large run-to-run variance; one run fell below 75.
 - Clock set to 65 MHz (lead decision: one unknown-seed official pnr run + timing-allow-fail).
   SoC pnr at the 65 target, 4 runs: 74.4 / 76.3 / 81.1 / 71.0 MHz, all >= 68.
   C model at 65 MHz, 1000 s, seed 0: 24 solved / PAR-2 1345.2 (at 75 MHz: 24 / 1341.1).
+- 2026-12-08 12:45 lead: submission-11 (3d23124, XOR/GE, 65 MHz) scored 20/70, PAR-2 288.587, score 325.163, 0 wrong, rank 2. It is now the final entry. The paper (docs/paper.md) should get an XOR/GE section before the deadline; see LOG.
