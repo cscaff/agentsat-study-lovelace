@@ -289,3 +289,4 @@ Baseline (solved / PAR-2 at 2000 s): seed 0 19 / 1484, seed 1 19 / 1481, seed 2 
 - Vivification soundness was checked: 600 random CNFs, SAT/UNSAT always matched minisat.
   A first version had a bug: the scan pointer survived compaction. It was fixed before the 1000 s run.
 - Nothing passed, so RTL is unchanged.
+- 2026-12-08 06:00 lead: round 13 is closed and no idea passed. The final entry stays submission-10 (9645696: 24K arena, 75 MHz, paper attached). Don't re-tag for paper-only changes: a resubmission risks another platform error and gains nothing. hw is paused.
