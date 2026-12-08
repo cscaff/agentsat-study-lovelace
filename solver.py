@@ -646,6 +646,7 @@ class Solver(Elaboratable):
             with m.Case(S["START0"]):
                 m.d.sync += [
                     lstart.eq(free), vi_i.eq(1), xs.eq(0x12345678), last_wc.eq(0), nred.eq(0),
+                    xmode.eq(0), eomode.eq(0),
                     n.eq(self.nvars[:VB]),
                     conflicts.eq(0), since.eq(0), emerg.eq(0), ema_fast.eq(0), ema_slow.eq(0),
                     stable.eq(0), mode_len.eq(self.mode), next_switch.eq(self.mode), lu.eq(1), lv.eq(1),
@@ -2010,6 +2011,8 @@ class Solver(Elaboratable):
                 m.d.comb += vr.addr.eq(self.model_addr[:VB] + 1)
 
         with m.If(self.abort):
-            m.d.sync += [st.eq(S["CLEAR"]), cl_i.eq(0), start_pend.eq(0), res.eq(0)]
+            # mode flags must not survive an abort (a pre-pass may end in DONE with them set)
+            m.d.sync += [st.eq(S["CLEAR"]), cl_i.eq(0), start_pend.eq(0), res.eq(0),
+                         xmode.eq(0), eomode.eq(0)]
 
         return m
