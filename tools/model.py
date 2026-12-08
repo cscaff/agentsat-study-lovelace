@@ -458,20 +458,26 @@ class Model:
 
     # ---- value-symmetry breaking pre-pass (graph colouring grids; hardware algorithm)
     def sym_units(self):
-        """Return the list of symmetry-breaking unit literals, or [] (no claim).
-        Soundness: (a) every non-row clause is a purely negative binary, so in any
-        model each row can keep just one true variable; (b) the clause set is
-        invariant under the cyclic column shift, and since each column's edge set
-        is contained in the next column's (cyclically) all columns have the same
-        edge set, so any column permutation maps models to models.  Relabelling
-        colours in order of first use gives a model where row i uses colour <= i,
-        so x(i, j) = false for j > i preserves satisfiability.
-        Checks (any failure -> no claim): no load-time units/UNSAT; every
-        all-positive clause is a row of the same length C >= 3, rows are disjoint
-        and cover vars 1..n exactly; every other clause is a binary of two negative
-        literals in the same column and different rows; for each binary (a, b) the
-        binary (-a', -b') with a', b' the same rows' vars in column (col+1) mod C is
-        found in the watch list of -a' (<= 2^24 list steps in total)."""
+        """Symmetry-breaking units for two exactly checked families, or [] (no claim).
+        Common structure (pass A): every all-positive clause is a "row" of the same
+        length C >= 2 with distinct variables, rows are disjoint and cover 1..n
+        exactly (rows in file order, column = literal position); every other clause
+        is a binary of two negative literals.  Since all non-row clauses are
+        negative, any model can be reduced to exactly one true variable per row.
+        Column mode (C >= 3; graph colouring): every binary has both literals in the
+        same column and different rows, and its image under the cyclic column shift
+        exists.  Then all columns carry the same edge set, every column permutation
+        is a symmetry, and relabelling colours by first use gives a model with
+        x(i, j) = false for j > i.
+        Row mode (R >= 2; if column mode does not apply): the images of every binary
+        under the row swap 0<->1 and under the row cycle r -> r+1 mod R exist (these
+        generate all row permutations), and for every column c the binary
+        (-x(0,c) v -x(1,c)) exists (with the row symmetry: at most one row per
+        column).  Then the rows pick distinct columns and can be permuted so the
+        columns increase, so i <= col(i) <= C-R+i: units -x(i,c) for c < i or
+        c > C-R+i.
+        Binaries are looked up in the watch list of their first literal; all lookups
+        share one effort cap of 2^24 list steps (exceeded -> no claim)."""
         if self.unsat or self.trail:
             return []
         arena = self.arena
@@ -492,7 +498,7 @@ class Model:
                     colof[v] = p
                     varat[rb + p] = v
                 if Cn == 0:
-                    if len(c) < 3:
+                    if len(c) < 2:
                         return []
                     Cn = len(c)
                 elif len(c) != Cn:
@@ -503,37 +509,69 @@ class Model:
                     return []
         if Cn == 0 or rb != n:
             return []
-        steps = 0
-        for c in clauses:
-            if c[0] & 1 == 0:
-                continue
-            a, b = c[0] >> 1, c[1] >> 1
-            if colof[a] != colof[b] or rowbase[a] == rowbase[b]:
-                return []
-            c2 = colof[a] + 1
-            if c2 == Cn:
-                c2 = 0
-            a2, b2 = varat[rowbase[a] + c2], varat[rowbase[b] + c2]
-            la, lb = 2 * a2 + 1, 2 * b2 + 1
+        R = n // Cn
+        st = {'steps': 0}
+
+        def lookup(la, lb):
+            # 1 found, 0 not found, -1 effort cap exceeded
             cur = self.heads[la]
-            found = False
             while cur:
-                steps += 1
-                if steps > (1 << 24):
-                    return []
+                st['steps'] += 1
+                if st['steps'] > (1 << 24):
+                    return -1
                 ca = cur >> 1
                 w = cur & 1
                 if (arena[ca + 3] & END) and (arena[ca + 3 - w] & LITMASK) == lb:
-                    found = True
-                    break
+                    return 1
                 cur = arena[ca + w]
-            if not found:
-                return []
+            return 0
+
+        bins = [c for c in clauses if c[0] & 1]
+        colmode = Cn >= 3
+        if colmode:
+            for c in bins:
+                a, b = c[0] >> 1, c[1] >> 1
+                if colof[a] != colof[b] or rowbase[a] == rowbase[b]:
+                    colmode = False
+                    break
+                c2 = colof[a] + 1
+                if c2 == Cn:
+                    c2 = 0
+                f = lookup(2 * varat[rowbase[a] + c2] + 1, 2 * varat[rowbase[b] + c2] + 1)
+                if f < 0:
+                    return []
+                if f == 0:
+                    colmode = False
+                    break
         units = []
-        R = n // Cn
-        for i in range(min(R, Cn - 1)):
-            for j in range(i + 1, Cn):
-                units.append(2 * varat[i * Cn + j] + 1)
+        if colmode:
+            for i in range(min(R, Cn - 1)):
+                for j in range(i + 1, Cn):
+                    units.append(2 * varat[i * Cn + j] + 1)
+            return units
+        if R < 2:
+            return []
+
+        def swap(b0):
+            return Cn if b0 == 0 else (0 if b0 == Cn else b0)
+
+        def cyc(b0):
+            return 0 if b0 + Cn == n else b0 + Cn
+
+        for c in bins:
+            a, b = c[0] >> 1, c[1] >> 1
+            for sig in (swap, cyc):
+                f = lookup(2 * varat[sig(rowbase[a]) + colof[a]] + 1,
+                           2 * varat[sig(rowbase[b]) + colof[b]] + 1)
+                if f != 1:
+                    return []
+        for col in range(Cn):
+            if lookup(2 * varat[col] + 1, 2 * varat[Cn + col] + 1) != 1:
+                return []
+        for i in range(R):
+            for col in range(Cn):
+                if col < i or col + R > Cn + i:
+                    units.append(2 * varat[i * Cn + col] + 1)
         return units
 
     # ---- XOR detection + GF(2) elimination pre-pass (hardware algorithm)
