@@ -38,11 +38,29 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
     choice.
   - The budget is 512 occurrence visits per conflict since the last walk.
   - The best assignment found becomes the saved phases, then a keep-all reduce relinks the watches.
+- **Structural pre-passes (run once after load, before search).** Each pass either proves UNSAT or
+  makes no claim; when it makes no claim, the search is bit-identical to the solver without it.
+  - *XOR + Gaussian elimination.* For every original clause of size 2..5 with distinct variables,
+    the occurrence list of its smallest variable is scanned for same-size clauses over the same
+    variable set. If all 2^(k-1) sign patterns of one parity are present, the clauses imply an XOR,
+    which is emitted as a GF(2) row (32-bit words, rhs in bit 0) in the free arena. Rows are reduced
+    incrementally against a pivot table; a row reducing to 0 = 1 proves UNSAT. There is an effort
+    cap of 2^24 word operations.
+  - *Value-symmetry breaking.* The pass checks exactly that the instance is a colouring grid: the
+    all-positive clauses all have length C and partition the variables into rows, every other
+    clause is a negative binary on two rows in the same column, and every such binary has its
+    column-shifted twin. Under those conditions every column permutation is a symmetry, and since
+    all other clauses are negative a row may keep a single true variable. So the units
+    x(i,j) = false for j > i preserve satisfiability. If any check fails, nothing is added.
+  - Both passes were fuzzed against pysat (over 9,000 random systems and grids, including near
+    misses that must not trigger) and matched across RTL, Python model and C model.
 - **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state, so
   cycle counts are identical on re-solve. This is checked by tests.
 - **Timing.** Every arena read address comes from a register (a PCA/PCB/PCC pipeline in BCP). This
-  change alone moved Fmax from about 65 to about 80–85 MHz. Clock: 75 MHz. Resources (SoC baseline
-  subtracted): about 9.6k LUT, 2.6k FF, 68 BRAM, 0 DSP; chip_share is about 0.118.
+  change alone moved Fmax from about 65 to about 80–85 MHz. With the pre-passes, Fmax varied from
+  66.7 to 82.3 MHz between place-and-route runs at a 75 MHz target, so the final clock is 65 MHz
+  (runs at that target: 73–78 MHz). Resources (SoC baseline subtracted): about 13.1k LUT, 3.3k FF,
+  68 BRAM, 0 DSP.
 
 ## 2. The method
 
@@ -54,7 +72,7 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
   rule written down before any result existed. Between rounds the hardware agent was idle. The lead
   polled about once an hour, and long simulations ran in the background without the agent polling
   them.
-- **Spend.** About $205 for the whole study up to the final design freeze. The early unconstrained
+- **Spend.** About $205 up to the first design freeze; the two pre-pass rounds cost about $50 more. The early unconstrained
   phase ran at about $5/h; after capping, the average was about $3/h.
 
 ### 2.2 Model locking
@@ -101,6 +119,12 @@ Any divergence between RTL and model is a bug and is found mechanically.
    conflict and found BCP at 25–60% and analysis at 30–45%; one instance spent 48% of its time in
    reduce. The search-identical relink speedup we built (-22% cycles on that family) did not change
    any 1000 s outcome and cost Fmax margin, so it was not merged.
+5. **Look at the instances, not only the solver.** After the tuning optimum went flat, a short
+   structural survey of the unsolved public instances, done by the lead agent in a few minutes of
+   Python, found two families that no amount of CDCL tuning would solve (CaDiCaL fails on them at 2M
+   conflicts) but that small, exactly-checked pre-passes decide at once. Each pass was specified
+   with its soundness argument before any code was written, and accepted only after model parity
+   and fuzzing, because a wrong UNSAT in the final round means disqualification.
 
 ## 4. Ablations (C model unless noted)
 
@@ -112,12 +136,15 @@ Any divergence between RTL and model is a bug and is found mechanically.
 | 24K → 32K arena | 19 → 17 (seed 0) | 1000 s |
 | v1 → v2 (minimization, EMA, sorted bumps) | 10 → 12 | board, 200 s |
 | + focused/stable mode switching | 12 → 13 | board, 200 s |
+| + XOR/Gaussian elimination pre-pass | 19 → 24 | 1000 s, 70 instances |
+| + value-symmetry-breaking pre-pass | 24 → 28 | 1000 s, 70 instances |
+| + XOR pre-pass, 65 MHz (submission-11) | 15 → 20 | board, 200 s |
 
 Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive minimization
 with restart blocking; CaDiCaL-like rephase cycles; target phases; dense 3-literals-per-word layout.
 
 We did not ablate the *agent method* itself, for example a run without model locking, so we make no
-quantitative claim about it. On the board, all 8 public-set entries returned no wrong answer.
+quantitative claim about it. On the board, all public-set entries returned no wrong answer.
 
 ## 5. Generality
 
@@ -137,4 +164,4 @@ and an Fmax margin rule when the toolchain allows timing failures.
 - **Costs.**
   - Model tokens: about $205 up to the design freeze (API-price accounting from the study budget).
   - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.
-  - Boards: 8 public-set entries of about 1–2 board-hours each on the competition runner.
+  - Boards: 11 public-set entries of about 1–2 board-hours each on the competition runner.

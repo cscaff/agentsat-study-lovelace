@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R] /Count 4 >>
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R] /Count 5 >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Courier >>
@@ -15,7 +15,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
 endobj
 6 0 obj
-<< /Length 3714 >>
+<< /Length 3720 >>
 stream
 BT
 11.5 TL
@@ -77,9 +77,9 @@ BT
 /F1 9 Tf (  - The budget is 512 occurrence visits per conflict since the last walk.) Tj T*
 /F1 9 Tf (  - The best assignment found becomes the saved phases, then a keep-all reduce relinks the) Tj T*
 /F1 9 Tf (    watches.) Tj T*
-/F1 9 Tf (- **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state,) Tj T*
-/F1 9 Tf (  so) Tj T*
-/F1 8 Tf (page 1 of 4) Tj
+/F1 9 Tf (- **Structural pre-passes \(run once after load, before search\).** Each pass either proves) Tj T*
+/F1 9 Tf (  UNSAT or) Tj T*
+/F1 8 Tf (page 1 of 5) Tj
 ET
 endstream
 endobj
@@ -87,17 +87,49 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 3823 >>
+<< /Length 3908 >>
 stream
 BT
 11.5 TL
 54 738 Td
+/F1 9 Tf (  makes no claim; when it makes no claim, the search is bit-identical to the solver without) Tj T*
+/F1 9 Tf (  it.) Tj T*
+/F1 9 Tf (  - *XOR + Gaussian elimination.* For every original clause of size 2..5 with distinct) Tj T*
+/F1 9 Tf (    variables,) Tj T*
+/F1 9 Tf (    the occurrence list of its smallest variable is scanned for same-size clauses over the) Tj T*
+/F1 9 Tf (    same) Tj T*
+/F1 9 Tf (    variable set. If all 2^\(k-1\) sign patterns of one parity are present, the clauses imply) Tj T*
+/F1 9 Tf (    an XOR,) Tj T*
+/F1 9 Tf (    which is emitted as a GF\(2\) row \(32-bit words, rhs in bit 0\) in the free arena. Rows are) Tj T*
+/F1 9 Tf (    reduced) Tj T*
+/F1 9 Tf (    incrementally against a pivot table; a row reducing to 0 = 1 proves UNSAT. There is an) Tj T*
+/F1 9 Tf (    effort) Tj T*
+/F1 9 Tf (    cap of 2^24 word operations.) Tj T*
+/F1 9 Tf (  - *Value-symmetry breaking.* The pass checks exactly that the instance is a colouring) Tj T*
+/F1 9 Tf (    grid: the) Tj T*
+/F1 9 Tf (    all-positive clauses all have length C and partition the variables into rows, every) Tj T*
+/F1 9 Tf (    other) Tj T*
+/F1 9 Tf (    clause is a negative binary on two rows in the same column, and every such binary has) Tj T*
+/F1 9 Tf (    its) Tj T*
+/F1 9 Tf (    column-shifted twin. Under those conditions every column permutation is a symmetry, and) Tj T*
+/F1 9 Tf (    since) Tj T*
+/F1 9 Tf (    all other clauses are negative a row may keep a single true variable. So the units) Tj T*
+/F1 9 Tf (    x\(i,j\) = false for j > i preserve satisfiability. If any check fails, nothing is added.) Tj T*
+/F1 9 Tf (  - Both passes were fuzzed against pysat \(over 9,000 random systems and grids, including) Tj T*
+/F1 9 Tf (    near) Tj T*
+/F1 9 Tf (    misses that must not trigger\) and matched across RTL, Python model and C model.) Tj T*
+/F1 9 Tf (- **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state,) Tj T*
+/F1 9 Tf (  so) Tj T*
 /F1 9 Tf (  cycle counts are identical on re-solve. This is checked by tests.) Tj T*
 /F1 9 Tf (- **Timing.** Every arena read address comes from a register \(a PCA/PCB/PCC pipeline in) Tj T*
 /F1 9 Tf (  BCP\). This) Tj T*
-/F1 9 Tf (  change alone moved Fmax from about 65 to about 80-85 MHz. Clock: 75 MHz. Resources \(SoC) Tj T*
-/F1 9 Tf (  baseline) Tj T*
-/F1 9 Tf (  subtracted\): about 9.6k LUT, 2.6k FF, 68 BRAM, 0 DSP; chip_share is about 0.118.) Tj T*
+/F1 9 Tf (  change alone moved Fmax from about 65 to about 80-85 MHz. With the pre-passes, Fmax varied) Tj T*
+/F1 9 Tf (  from) Tj T*
+/F1 9 Tf (  66.7 to 82.3 MHz between place-and-route runs at a 75 MHz target, so the final clock is 65) Tj T*
+/F1 9 Tf (  MHz) Tj T*
+/F1 9 Tf (  \(runs at that target: 73-78 MHz\). Resources \(SoC baseline subtracted\): about 13.1k LUT,) Tj T*
+/F1 9 Tf (  3.3k FF,) Tj T*
+/F1 9 Tf (  68 BRAM, 0 DSP.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (2. The method) Tj T*
 /F1 9 Tf () Tj T*
@@ -112,13 +144,26 @@ BT
 /F1 9 Tf (  polled about once an hour, and long simulations ran in the background without the agent) Tj T*
 /F1 9 Tf (  polling) Tj T*
 /F1 9 Tf (  them.) Tj T*
-/F1 9 Tf (- **Spend.** About $205 for the whole study up to the final design freeze. The early) Tj T*
-/F1 9 Tf (  unconstrained) Tj T*
+/F1 9 Tf (- **Spend.** About $205 up to the first design freeze; the two pre-pass rounds cost about) Tj T*
+/F1 9 Tf (  $50 more. The early unconstrained) Tj T*
 /F1 9 Tf (  phase ran at about $5/h; after capping, the average was about $3/h.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (2.2 Model locking) Tj T*
 /F1 9 Tf (1. `tools/model.py` is a cycle-faithful Python model of the FSM's algorithm. The tests) Tj T*
 /F1 9 Tf (compare RTL) Tj T*
+/F1 8 Tf (page 2 of 5) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 4004 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F1 9 Tf (   simulation, model and pysat on the same instances: same SAT/UNSAT result, same conflict) Tj T*
 /F1 9 Tf (   count, and) Tj T*
 /F1 9 Tf (   for the abort test, the same cycle count.) Tj T*
@@ -151,19 +196,6 @@ BT
 /F1 9 Tf (  failures, so an over-clocked build would run and could return wrong answers.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (3. What the hardware and the board taught us) Tj T*
-/F1 8 Tf (page 2 of 4) Tj
-ET
-endstream
-endobj
-9 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
-endobj
-10 0 obj
-<< /Length 3731 >>
-stream
-BT
-11.5 TL
-54 738 Td
 /F1 9 Tf () Tj T*
 /F1 9 Tf (1. **Search, not speed, was the limit.** At about 1.3-7.9k cycles per conflict, the hard) Tj T*
 /F1 9 Tf (public) Tj T*
@@ -191,12 +223,36 @@ BT
 /F1 9 Tf (4. **The tuning optimum is flat.** Round 11 tried three ideas at 1000 s: an earlier mode) Tj T*
 /F1 9 Tf (switch,) Tj T*
 /F1 9 Tf (   rarer and longer walks, and best-trail rephasing. None passed. Round 12 profiled cycles) Tj T*
+/F1 8 Tf (page 3 of 5) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 3747 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F1 9 Tf (   per) Tj T*
 /F1 9 Tf (   conflict and found BCP at 25-60% and analysis at 30-45%; one instance spent 48% of its) Tj T*
 /F1 9 Tf (   time in) Tj T*
 /F1 9 Tf (   reduce. The search-identical relink speedup we built \(-22% cycles on that family\) did not) Tj T*
 /F1 9 Tf (   change) Tj T*
 /F1 9 Tf (   any 1000 s outcome and cost Fmax margin, so it was not merged.) Tj T*
+/F1 9 Tf (5. **Look at the instances, not only the solver.** After the tuning optimum went flat, a) Tj T*
+/F1 9 Tf (short) Tj T*
+/F1 9 Tf (   structural survey of the unsolved public instances, done by the lead agent in a few) Tj T*
+/F1 9 Tf (   minutes of) Tj T*
+/F1 9 Tf (   Python, found two families that no amount of CDCL tuning would solve \(CaDiCaL fails on) Tj T*
+/F1 9 Tf (   them at 2M) Tj T*
+/F1 9 Tf (   conflicts\) but that small, exactly-checked pre-passes decide at once. Each pass was) Tj T*
+/F1 9 Tf (   specified) Tj T*
+/F1 9 Tf (   with its soundness argument before any code was written, and accepted only after model) Tj T*
+/F1 9 Tf (   parity) Tj T*
+/F1 9 Tf (   and fuzzing, because a wrong UNSAT in the final round means disqualification.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (4. Ablations \(C model unless noted\)) Tj T*
 /F1 9 Tf () Tj T*
@@ -208,6 +264,9 @@ BT
 /F1 9 Tf (| 24K -> 32K arena | 19 -> 17 \(seed 0\) | 1000 s |) Tj T*
 /F1 9 Tf (| v1 -> v2 \(minimization, EMA, sorted bumps\) | 10 -> 12 | board, 200 s |) Tj T*
 /F1 9 Tf (| + focused/stable mode switching | 12 -> 13 | board, 200 s |) Tj T*
+/F1 9 Tf (| + XOR/Gaussian elimination pre-pass | 19 -> 24 | 1000 s, 70 instances |) Tj T*
+/F1 9 Tf (| + value-symmetry-breaking pre-pass | 24 -> 28 | 1000 s, 70 instances |) Tj T*
+/F1 9 Tf (| + XOR pre-pass, 65 MHz \(submission-11\) | 15 -> 20 | board, 200 s |) Tj T*
 /F1 9 Tf () Tj T*
 /F1 9 Tf (Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive) Tj T*
 /F1 9 Tf (minimization) Tj T*
@@ -216,26 +275,12 @@ BT
 /F1 9 Tf () Tj T*
 /F1 9 Tf (We did not ablate the *agent method* itself, for example a run without model locking, so we) Tj T*
 /F1 9 Tf (make no) Tj T*
-/F1 9 Tf (quantitative claim about it. On the board, all 8 public-set entries returned no wrong) Tj T*
-/F1 9 Tf (answer.) Tj T*
+/F1 9 Tf (quantitative claim about it. On the board, all public-set entries returned no wrong answer.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (5. Generality) Tj T*
 /F1 9 Tf () Tj T*
 /F1 9 Tf (Model locking, pre-registered acceptance rules and capped rounds do not depend on SAT or on) Tj T*
 /F1 9 Tf (this) Tj T*
-/F1 8 Tf (page 3 of 4) Tj
-ET
-endstream
-endobj
-11 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
-endobj
-12 0 obj
-<< /Length 1480 >>
-stream
-BT
-11.5 TL
-54 738 Td
 /F1 9 Tf (chip. They apply to any accelerator whose behaviour can be stated as a deterministic) Tj T*
 /F1 9 Tf (algorithm.) Tj T*
 /F1 9 Tf (The two hardware lessons generalise to any BRAM-centred ECP5 design: registered addresses) Tj T*
@@ -250,6 +295,19 @@ BT
 /F1 9 Tf (  notes) Tj T*
 /F1 9 Tf (  \(`NOTES.md`\) recording every round's commands, numbers and decisions. `LOG.md` records) Tj T*
 /F1 9 Tf (  every) Tj T*
+/F1 8 Tf (page 4 of 5) Tj
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 663 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F1 9 Tf (  submission with its commit and board result.) Tj T*
 /F1 9 Tf (- **Seeds.** The walk RNG seed is fixed \(0x12345678\). The C-model seed variants are selected) Tj T*
 /F1 9 Tf (  by the) Tj T*
@@ -258,28 +316,30 @@ BT
 /F1 9 Tf (  - Model tokens: about $205 up to the design freeze \(API-price accounting from the study) Tj T*
 /F1 9 Tf (    budget\).) Tj T*
 /F1 9 Tf (  - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.) Tj T*
-/F1 9 Tf (  - Boards: 8 public-set entries of about 1-2 board-hours each on the competition runner.) Tj T*
-/F1 8 Tf (page 4 of 4) Tj
+/F1 9 Tf (  - Boards: 11 public-set entries of about 1-2 board-hours each on the competition runner.) Tj T*
+/F1 8 Tf (page 5 of 5) Tj
 ET
 endstream
 endobj
 xref
-0 13
+0 15
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000134 00000 n 
-0000000202 00000 n 
-0000000275 00000 n 
-0000000411 00000 n 
-0000004177 00000 n 
-0000004313 00000 n 
-0000008188 00000 n 
-0000008325 00000 n 
-0000012109 00000 n 
-0000012247 00000 n 
+0000000141 00000 n 
+0000000209 00000 n 
+0000000282 00000 n 
+0000000418 00000 n 
+0000004190 00000 n 
+0000004326 00000 n 
+0000008286 00000 n 
+0000008423 00000 n 
+0000012480 00000 n 
+0000012618 00000 n 
+0000016418 00000 n 
+0000016556 00000 n 
 trailer
-<< /Size 13 /Root 1 0 R >>
+<< /Size 15 /Root 1 0 R >>
 startxref
-13780
+17271
 %%EOF
