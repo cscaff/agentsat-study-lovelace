@@ -329,3 +329,9 @@ Large run-to-run variance; one run fell below 75.
   SoC pnr at the 65 target, 4 runs: 74.4 / 76.3 / 81.1 / 71.0 MHz, all >= 68.
   C model at 65 MHz, 1000 s, seed 0: 24 solved / PAR-2 1345.2 (at 75 MHz: 24 / 1341.1).
 - 2026-12-08 12:45 lead: submission-11 (3d23124, XOR/GE, 65 MHz) scored 20/70, PAR-2 288.587, score 325.163, 0 wrong, rank 2. It is now the final entry. The paper (docs/paper.md) should get an XOR/GE section before the deadline; see LOG.
+
+### Round 15 (hw, cap $40): value-symmetry-breaking pre-pass (started 2026-12-08 13:00)
+- MRB0-068, 074, 076 and MRB1-7aaf are graph-colouring grids. They are R all-positive row clauses of length C, plus same-column negative binaries, with the edge set identical in every column, so they have full column symmetry (tools/xor/symchk.py).
+- Adding x(i,j)=false for j>i makes CaDiCaL prove UNSAT in 1 conflict (tools/xor/symb.py). Without it, CaDiCaL fails at 2M conflicts.
+- Why it is sound: every non-row clause is negative, so a row can be reduced to one true var. The columns are interchangeable, so colours can be relabelled in order of first use.
+- The detection must establish both conditions exactly; otherwise the pass makes no claim. Commit due 2026-12-09 06:00.
