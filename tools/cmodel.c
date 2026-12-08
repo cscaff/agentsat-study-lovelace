@@ -160,7 +160,7 @@ static int redundant(int v0, unsigned levmask) {
 /* original-clause occurrence lists (built once in C; HW would rebuild per walk, charged in cycles) */
 static int *cbase;
 /* ---- XOR detection + GF(2) elimination pre-pass: mirrors tools/model.py xor_ge ---- */
-static int xorge = 1; static i64 xor_rows;
+static int xorge = 1, eo_on = 1; static i64 xor_rows, eo_rows;
 static int symb = 1; static i64 sym_n;
 static int sym_units(void);
 static int xor_ge(void);
@@ -500,7 +500,7 @@ static int xor_ge(void) {
         u32 req = 0;
         for (int pt = 0; pt < (1 << k); pt++) if ((__builtin_popcount(pt) & 1) == par) req |= 1u << pt;
         if ((mask & req) != req) continue;
-        if (mb + (prow + 1) * W > Aw) break;
+        if (mb + (prow + 1) * W > Aw) goto done;
         xor_rows++;
         memset(row, 0, sizeof(u32) * W);
         row[0] = 1 - par;
@@ -519,6 +519,55 @@ static int xor_ge(void) {
                 prow++; cyc += 2; break;
             }
         }
+    }
+    /* exactly-one rows (mirrors model.py): all-positive clause, 2 <= k <= 64, every
+       pair has the binary (-a v -b) found in the occurrence list of -a; 1 op per entry */
+    if (!result && eo_on) {
+        int *ls = calloc(2 * n + 3, sizeof(int)), *ll = malloc(sizeof(int) * (Ltot + 1)), *lf = calloc(2 * n + 3, sizeof(int));
+        for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) ls[clits[cstart[j] + i] + 1]++;
+        for (int l = 1; l <= 2 * n + 2; l++) ls[l] += ls[l - 1];
+        for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) { int l = clits[cstart[j] + i]; ll[ls[l] + lf[l]++] = j; }
+        for (int j = 0; j < m0 && !result; j++) {
+            int k = clen[j], *c = &clits[cstart[j]], eo = 1;
+            cyc += 2 + k;
+            if (k < 2 || k > 64) continue;
+            for (int i = 0; i < k; i++) if (c[i] & 1) eo = 0;
+            if (!eo) continue;
+            for (int i1 = 0; i1 < k - 1 && eo; i1++)
+                for (int i2 = i1 + 1; i2 < k && eo; i2++) {
+                    if (c[i1] == c[i2]) { eo = 0; break; }
+                    int la = c[i1] ^ 1, lb = c[i2] ^ 1, found = 0;
+                    cyc += 4;
+                    for (int o = ls[la]; o < ls[la + 1]; o++) {
+                        if (++ops > (1 << 24)) { free(ls); free(ll); free(lf); goto done; }
+                        int *d = &clits[cstart[ll[o]]];
+                        cyc += 3;
+                        if (clen[ll[o]] == 2 && (d[0] == la ? d[1] : d[0]) == lb) { found = 1; break; }
+                    }
+                    if (!found) eo = 0;
+                }
+            if (!eo) continue;
+            if (mb + (prow + 1) * W > Aw) break;
+            xor_rows++; eo_rows++;
+            memset(row, 0, sizeof(u32) * W);
+            row[0] = 1;
+            for (int i = 0; i < k; i++) row[(c[i] >> 1) >> 5] |= 1u << ((c[i] >> 1) & 31);
+            cyc += W + 3 * k;
+            for (;;) {
+                int col = -1;
+                for (int w = 0; w < W && col < 0; w++) { u32 x = row[w] & (w ? ~0u : ~1u); cyc += 2; if (x) col = w * 32 + __builtin_ctz(x); }
+                if (col < 0) { if (row[0] & 1) result = 1; break; }
+                if (piv[col]) {
+                    ops += W; if (ops > (1 << 24)) { free(ls); free(ll); free(lf); goto done; }
+                    for (int w = 0; w < W; w++) row[w] ^= piv[col][w];
+                    cyc += 3 * W + 2;
+                } else {
+                    piv[col] = malloc(sizeof(u32) * W); memcpy(piv[col], row, sizeof(u32) * W);
+                    prow++; cyc += 2; break;
+                }
+            }
+        }
+        free(ls); free(ll); free(lf);
     }
 done:
     for (int v = 0; v <= n; v++) free(piv[v]);
@@ -583,6 +632,7 @@ int main(int argc, char **argv) {
     if (getenv("KEEPLBD")) keep_lbd = atoi(getenv("KEEPLBD"));
     vivn = getenv("VIVN") ? atoi(getenv("VIVN")) : 0;
     if (getenv("SYMB")) symb = atoi(getenv("SYMB"));
+    if (getenv("EO")) eo_on = atoi(getenv("EO"));
     if (getenv("XORGE")) xorge = atoi(getenv("XORGE"));
     tier2 = getenv("TIER2") ? atoi(getenv("TIER2")) : 0;
     b3 = getenv("B3") ? atoi(getenv("B3")) : 0;
