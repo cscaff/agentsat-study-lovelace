@@ -6,7 +6,7 @@ project:
   author: "Team Lovelace"
   description: "Sequential CDCL FSM: 2WL watch lists threaded through a 24K-word BRAM clause arena, 1UIP + minimization, VMTF (sorted bumps), focused(EMA)/stable(Luby) mode switching, LBD/used reduce with compaction, and probSAT walk rephasing in the free arena. No DSP."
   language: amaranth          # amaranth | verilog
-  clock_hz: 75000000          # design clock (PLL 600/8). SoC pnr Fmax 79.5 MHz at 75 target (24K arena build)
+  clock_hz: 65000000          # design clock (PLL 650/10). XOR build: SoC pnr at 75 target gave 66.7-82.3 MHz
   # include_dirs: []          # Verilog only: relative include directories
 
   disclosure:

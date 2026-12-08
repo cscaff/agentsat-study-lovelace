@@ -325,3 +325,6 @@ Checks:
 Resources (SoC subtracted): ~12.0k LUT, 3.1k FF, 68 BRAM, 0 DSP.
 SoC pnr at the 75 target over four runs of the final design: 66.7, 82.3, 81.1, 78.7 MHz.
 Large run-to-run variance; one run fell below 75.
+- Clock set to 65 MHz (lead decision: one unknown-seed official pnr run + timing-allow-fail).
+  SoC pnr at the 65 target, 4 runs: 74.4 / 76.3 / 81.1 / 71.0 MHz, all >= 68.
+  C model at 65 MHz, 1000 s, seed 0: 24 solved / PAR-2 1345.2 (at 75 MHz: 24 / 1341.1).
