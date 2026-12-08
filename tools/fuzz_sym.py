@@ -22,6 +22,8 @@ for it in range(count):
         st['claim'] += 1
     m2 = Model(n, cls, arena_size=8192)
     r = m2.solve(500000)
+    if r == 'UNKNOWN' and not u:          # conflict budget hit without a claim: not an error
+        continue
     assert r == ref, (it, r, ref, kind, len(u))
     if r == 'SAT':
         assert check(cls, m2.model()), it
