@@ -11,7 +11,7 @@ from model import check
 from pysat.solvers import Solver as PS
 import fuzz_sym_gen as fx
 
-KW = dict(vb=6, aw=10)
+KW = dict(vb=7, aw=10)
 
 
 def run_batch(seed, count, **kw):
