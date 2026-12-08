@@ -27,7 +27,8 @@ class Model:
     def __init__(self, nvars, clauses, arena_size=32768, stamp_bits=18,
                  luby_unit=128, reduce_first=2000, reduce_inc=300,
                  keep_lbd=2, minimize=1, ema=1, sortbump=1, sort_cap=256, mode=5000, walk_shift=9, walk_k=4,
-                 xor=1, xor_cap=1 << 24):
+                 xor=1, xor_cap=1 << 24, sym=1):
+        self.sym, self.sym_n = sym, 0
         self.xor, self.xor_cap = xor, xor_cap
         self.xor_rows = 0
         self.walk_k = walk_k     # walk at every walk_k-th periodic reduce
@@ -453,6 +454,86 @@ class Model:
             self.trace.append(('walkend', len(unsat), bestnu, ticks, self.xs, limit))
         return True
 
+    # ---- value-symmetry breaking pre-pass (graph colouring grids; hardware algorithm)
+    def sym_units(self):
+        """Return the list of symmetry-breaking unit literals, or [] (no claim).
+        Soundness: (a) every non-row clause is a purely negative binary, so in any
+        model each row can keep just one true variable; (b) the clause set is
+        invariant under the cyclic column shift, and since each column's edge set
+        is contained in the next column's (cyclically) all columns have the same
+        edge set, so any column permutation maps models to models.  Relabelling
+        colours in order of first use gives a model where row i uses colour <= i,
+        so x(i, j) = false for j > i preserves satisfiability.
+        Checks (any failure -> no claim): no load-time units/UNSAT; every
+        all-positive clause is a row of the same length C >= 3, rows are disjoint
+        and cover vars 1..n exactly; every other clause is a binary of two negative
+        literals in the same column and different rows; for each binary (a, b) the
+        binary (-a', -b') with a', b' the same rows' vars in column (col+1) mod C is
+        found in the watch list of -a' (<= 2^24 list steps in total)."""
+        if self.unsat or self.trail:
+            return []
+        arena = self.arena
+        n = self.n
+        rowbase = {}
+        colof = {}
+        varat = {}
+        rb = 0
+        Cn = 0
+        clauses = [[arena[a + 2 + i] & LITMASK for i in range(ln)] for a, ln in self.orig]
+        for c in clauses:
+            if c[0] & 1 == 0:                       # row clause: all positive
+                for p, l in enumerate(c):
+                    v = l >> 1
+                    if l & 1 or v in rowbase:
+                        return []
+                    rowbase[v] = rb
+                    colof[v] = p
+                    varat[rb + p] = v
+                if Cn == 0:
+                    if len(c) < 3:
+                        return []
+                    Cn = len(c)
+                elif len(c) != Cn:
+                    return []
+                rb += Cn
+            else:
+                if len(c) != 2 or not (c[1] & 1):
+                    return []
+        if Cn == 0 or rb != n:
+            return []
+        steps = 0
+        for c in clauses:
+            if c[0] & 1 == 0:
+                continue
+            a, b = c[0] >> 1, c[1] >> 1
+            if colof[a] != colof[b] or rowbase[a] == rowbase[b]:
+                return []
+            c2 = colof[a] + 1
+            if c2 == Cn:
+                c2 = 0
+            a2, b2 = varat[rowbase[a] + c2], varat[rowbase[b] + c2]
+            la, lb = 2 * a2 + 1, 2 * b2 + 1
+            cur = self.heads[la]
+            found = False
+            while cur:
+                steps += 1
+                if steps > (1 << 24):
+                    return []
+                ca = cur >> 1
+                w = cur & 1
+                if (arena[ca + 3] & END) and (arena[ca + 3 - w] & LITMASK) == lb:
+                    found = True
+                    break
+                cur = arena[ca + w]
+            if not found:
+                return []
+        units = []
+        R = n // Cn
+        for i in range(min(R, Cn - 1)):
+            for j in range(i + 1, Cn):
+                units.append(2 * varat[i * Cn + j] + 1)
+        return units
+
     # ---- XOR detection + GF(2) elimination pre-pass (hardware algorithm)
     def xor_ge(self):
         """True iff the XOR constraints found among the stored original clauses are
@@ -580,6 +661,10 @@ class Model:
             return 'REJECT'
         if self.unsat:
             return 'UNSAT'
+        if self.sym:
+            for l in self.sym_units():
+                self.assign(l, 0, 0)
+                self.sym_n += 1
         if self.xor and self.xor_ge():
             return 'UNSAT'
         while True:
