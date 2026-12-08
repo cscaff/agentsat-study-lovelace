@@ -366,3 +366,27 @@ Validation:
 ### Round 16 (hw, cap $30): exactly-one constraints as GE rows (started 2026-12-08 17:45)
 - A positive clause whose var pairs all have negative binaries implies XOR = 1. With these rows, MRB0-106 (perfect matching on K21, odd vertex count) becomes GE-inconsistent; nothing else on the public set changes (tools/xor/eo.py).
 - Commit due 2026-12-09 04:00. If this round fails, submission-12 stays final.
+
+### Round 16 (hw): exactly-one (EO) rows in the GE pass
+After the XOR loop, a second loop over the original clauses (model.py xor_ge, cmodel.c, RTL EB0..EQ2):
+- Eligible clause: all-positive, 2 <= k <= 64 literals, buffered in wmem (LUTRAM).
+- For every pair i < j (in order): equal literals -> not EO. Otherwise scan the occurrence list of -a
+  for the binary (-a v -b) (other literal = hi if lo == -a else lo).
+  Each visited entry costs 1 op of the shared 2^24 cap.
+- If every pair is found: emit row XOR(vars) = 1, same matrix/elimination, same no-claim rules.
+Sound: EO means exactly one var is true, so the parity is 1.
+Validation:
+- tools/fuzz_eo.py: 3000 systems vs pysat, all agree.
+  Covers matchings (odd/even), pigeonhole, EO+XOR mixes and near misses; near misses never emit an EO row.
+- tests/test_eo.py + 60 extra sim instances: HW = model = pysat. Full pytest suite passes.
+- RTL sim MRB0-106: UNSAT in 1.28M cycles.
+- C model, 65 MHz, 1000 s, seed 0: 29 solved / PAR-2 1202.3 (R15: 28 / 1230.9). Only change: 106 UNSAT.
+- SoC pnr at the 65 target, 4 runs: 71.0 / 78.1 / 73.7 / 75.2 MHz.
+  Resources (SoC subtracted): ~14.0k LUT, 3.5k FF, 68 BRAM, 0 DSP.
+BUG FOUND + FIXED: xmode/eomode were not cleared on abort.
+- An EO-row UNSAT ends in DONE with eomode = 1, so the next instance's XOR pass would mis-route.
+  Now both flags are cleared on abort and at START0.
+- Regression test: tests/test_xor.py::test_no_state_leak_after_xor_unsat. It fails on the old RTL.
+- submission-12 (no EO) is not affected: there only xmode could leak, and xmode is only read at the end
+  of a fill pass. The XOR pass (XW0) always runs first and clears it. If XW0 is skipped for space, the
+  walk's identical space check also always fails, because free only grows.
