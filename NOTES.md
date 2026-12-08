@@ -392,3 +392,9 @@ BUG FOUND + FIXED: xmode/eomode were not cleared on abort.
   walk's identical space check also always fails, because free only grows.
 - 2026-12-08 21:35 lead: submission-13 (d1fab27) scored 25/70, PAR-2 260.0, score 294.971, 0 wrong, rank 2. It is the FINAL entry (solver + current paper). Development is closed; hw is paused. Remaining unsolved families (023/169 grid with column AMO; 149/151-154/MRB1-3bfa/5c8f EO-heavy but GE-consistent; 172-177/994 1419-var 3-CNF) have no cheap exact pre-pass in sight. Don't re-tag unless a real bug turns up.
 - 2026-12-08 21:45 lead: not pursued. MRB0-023 and 169 are 'R interchangeable items in C columns, none adjacent' (UNSAT since R > ceil(C/2)). Row-order symmetry breaking (tools/xor/rowsb.py) makes CaDiCaL prove them in about 5K conflicts. It would need permanent binary clauses added at runtime plus an exact row-symmetry check. The gain is about +2, rank 2 is safe, and the risk of a final-round wrong UNSAT outweighs it.
+
+### Round 17 (hw, cap $30): row-symmetry unit bounds (started 2026-12-08 23:45)
+- Trigger: Turing passed us at 23:30 (28 solved, 290.255; we have 25 and 294.971).
+- Unit-only row-symmetry breaking: x(i,c)=false for c<i or c>C-R+i. It is valid when rows are interchangeable (images under swap(0,1) and the row cycle exist), there is column AMO, and all non-row clauses are negative binaries.
+- The exact check (tools/xor/rowsym.py) fires only on MRB0-023 and 169. cmodel20 with the units proves 023 UNSAT in 1506 conflicts; 169 still times out. Expected effect: +1 public.
+- Commit due 2026-12-09 05:00; otherwise submission-13 stays final.
