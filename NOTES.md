@@ -390,3 +390,4 @@ BUG FOUND + FIXED: xmode/eomode were not cleared on abort.
 - submission-12 (no EO) is not affected: there only xmode could leak, and xmode is only read at the end
   of a fill pass. The XOR pass (XW0) always runs first and clears it. If XW0 is skipped for space, the
   walk's identical space check also always fails, because free only grows.
+- 2026-12-08 21:35 lead: submission-13 (d1fab27) scored 25/70, PAR-2 260.0, score 294.971, 0 wrong, rank 2. It is the FINAL entry (solver + current paper). Development is closed; hw is paused. Remaining unsolved families (023/169 grid with column AMO; 149/151-154/MRB1-3bfa/5c8f EO-heavy but GE-consistent; 172-177/994 1419-var 3-CNF) have no cheap exact pre-pass in sight. Don't re-tag unless a real bug turns up.
