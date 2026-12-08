@@ -50,6 +50,7 @@ FL0 FL1 FR0 FR1 FR2 FO0 FO0B FO1 FO2 FI3 FI4 FD3 FD4 FB WE0 WE1
 XW0 XP0 XC0 XC1 XC2 XC3 XCS XC4 XL0 XL1 XL2 XO0 XO1 XO2 XO3 XO4 XO5 XO6 XLN
 SY0 SA0 SA1 SA2 SA3 SAE SB0 SB1 SB2 SB3 SB4 SB5 SB6 SB7 SB8 SB9 SU0 SU1
 XR0 XR1 XE0 XE1 XE2 XE3 XX0 XX1 XX2 XZ0 XZ1 XEND
+EB0 EB1 EB2 EP0 EP1 EP2 EP3 EP4 EP5 EP6 EP7 EZ0 EQ0 EQ1 EQ2
 DONE REJECT HALT""".split()
 S = {name: i for i, name in enumerate(STATES)}
 assert len(S) == len(STATES), "duplicate state names"
@@ -303,6 +304,21 @@ class Solver(Elaboratable):
         self.dbg = dict(nu=nu, bestnu=bestnu, ticks=ticks, xs=xs, wlimit=wlimit, ol_lits=ol_lits, ol_cls=ol_cls, fq=fq, flit=flit, th=th, fsum=fsum, s_ia=s_ia, s_ib=s_ib, s_ea=s_ea, s_eb=s_eb, s_o=s_o, sw_w=sw_w, s_lo=s_lo, s_ha=s_ha, s_hb=s_hb, sbra=sbr.addr, sbrd=sbr.data, bv=bv, s_src=s_src, sorted_=sorted_, mq=mq, mi=mi, mj=mj, hk=hk, xl=xl, dl=dl, tlen=tlen, free=free, lbd=lbd, nlearn=nlearn, acnt=acnt,
                         maxlvl=maxlvl, uip=uip, since=since, ema_fast=ema_fast, ema_slow=ema_slow)
 
+        # ---- exactly-one rows state
+        eomode = Signal()
+        ec = Signal(AW + 1)
+        ew = Signal(AW + 1)
+        efirst = Signal()
+        elane = Signal()
+        ed = Signal(36)
+        ek = Signal(VB + 2)
+        eneg = Signal()
+        enext = Signal(AW + 1)
+        ei = Signal(7)
+        ej = Signal(7)
+        ela = Signal(LW)
+        elb = Signal(LW)
+        eqv = Signal(VB)
         # ---- symmetry pre-pass state
         sy_c = Signal(AW + 1)
         sy_w = Signal(AW + 1)
@@ -1532,7 +1548,8 @@ class Solver(Elaboratable):
             with m.Case(S["XC0"]):
                 m.d.comb += ar_reg.eq(xc)
                 with m.If(xc == lstart):
-                    go("XEND")
+                    m.d.sync += ec.eq(1)
+                    go("EB0")
                 with m.Else():
                     go("XC1")
             with m.Case(S["XC1"]):
@@ -1673,8 +1690,13 @@ class Solver(Elaboratable):
             with m.Case(S["XE3"]):
                 with m.If(rr.data == 0):
                     wr(rw, xcol, xrow)          # new pivot
-                    m.d.sync += [xrow.eq(xrow + xw_n), xprow.eq(xprow + 1), xc.eq(xnext)]
-                    go("XC0")
+                    m.d.sync += [xrow.eq(xrow + xw_n), xprow.eq(xprow + 1)]
+                    with m.If(eomode):
+                        m.d.sync += [ec.eq(enext), eomode.eq(0)]
+                        go("EB0")
+                    with m.Else():
+                        m.d.sync += xc.eq(xnext)
+                        go("XC0")
                 with m.Elif(xops + xw_n > (1 << 24)):
                     go("XEND")                  # effort cap: no claim
                 with m.Else():
@@ -1701,11 +1723,130 @@ class Solver(Elaboratable):
                 with m.If(ar.data[0]):
                     m.d.sync += res.eq(2)
                     go("DONE")
+                with m.Elif(eomode):
+                    m.d.sync += [ec.eq(enext), eomode.eq(0)]
+                    go("EB0")
                 with m.Else():
                     m.d.sync += xc.eq(xnext)
                     go("XC0")
+            # ---- exactly-one rows (mirrors the EO loop of tools/model.py xor_ge):
+            # all-positive clause, 2 <= k <= 64 literals (buffered in wmem), every
+            # pair (a, b) must have the binary (-a v -b), searched in the occurrence
+            # list of -a (1 op per entry, same cap); then row XOR(vars) = 1.
+            with m.Case(S["EB0"]):
+                m.d.comb += ar_reg.eq(ec)
+                m.d.sync += [ew.eq(ec), efirst.eq(1), elane.eq(0), ek.eq(0), eneg.eq(0)]
+                with m.If(ec == lstart):
+                    go("XEND")
+                with m.Else():
+                    go("EB1")
+            with m.Case(S["EB1"]):
+                m.d.sync += ed.eq(ar.data)
+                go("EB2")
+            with m.Case(S["EB2"]):
+                x = Mux(elane, ed[18:], ed[:18])
+                enw = Signal(AW + 1)
+                m.d.comb += [enw.eq(Mux(efirst, ec + 2, ew + 1)), ar_reg.eq(enw)]
+                with m.If(ek < 64):
+                    wr(wmw, ek[:6], Cat(C(0, 16), x[:LW]))
+                with m.If(x[0]):
+                    m.d.sync += eneg.eq(1)
+                m.d.sync += ek.eq(ek + 1)
+                with m.If(x[16]):
+                    m.d.sync += [enext.eq(enw), ei.eq(0), ej.eq(1)]
+                    with m.If(eneg | x[0] | (ek + 1 < 2) | (ek + 1 > 64)):
+                        m.d.sync += ec.eq(enw)
+                        go("EB0")
+                    with m.Else():
+                        go("EP0")
+                with m.Elif(elane == 0):
+                    m.d.sync += elane.eq(1)
+                with m.Else():
+                    m.d.sync += [ew.eq(enw), efirst.eq(0), elane.eq(0)]
+                    go("EB1")
+            with m.Case(S["EP0"]):
+                m.d.comb += wmr.addr.eq(ei)
+                go("EP1")
+            with m.Case(S["EP1"]):
+                m.d.comb += wmr.addr.eq(ej)
+                m.d.sync += ela.eq(wmr.data[16:] ^ 1)
+                go("EP2")
+            with m.Case(S["EP2"]):
+                m.d.sync += elb.eq(wmr.data[16:] ^ 1)
+                m.d.comb += hr.addr.eq(ela - 1)
+                with m.If((wmr.data[16:] ^ 1) == ela):          # same literal twice: not distinct
+                    m.d.sync += ec.eq(enext)
+                    go("EB0")
+                with m.Else():
+                    go("EP3")
+            with m.Case(S["EP3"]):
+                m.d.comb += hr.addr.eq(ela)
+                m.d.sync += [os_.eq(hr.data), oa.eq(wb + hr.data)]
+                go("EP4")
+            with m.Case(S["EP4"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                m.d.sync += oe.eq(hr.data)
+                with m.If(hr.data == os_):
+                    m.d.sync += ec.eq(enext)
+                    go("EB0")                                   # pair missing
+                with m.Else():
+                    go("EP5")
+            with m.Case(S["EP5"]):                              # occurrence entry -> clause
+                m.d.sync += [dq.eq(Mux(oa[0], lane_hi, lane_lo)[:AW] - 1), xops.eq(xops + 1)]
+                with m.If(xops + 1 > (1 << 24)):
+                    go("XEND")
+                with m.Else():
+                    go("EP6")
+            with m.Case(S["EP6"]):
+                m.d.comb += ar_reg.eq(dq)
+                m.d.sync += [os_.eq(os_ + 1), oa.eq(oa + 1)]
+                go("EP7")
+            with m.Case(S["EP7"]):
+                oth = Mux(lane_lo[:LW] == ela, lane_hi[:LW], lane_lo[:LW])
+                m.d.comb += ar_reg.eq(oa[1:])
+                with m.If(lane_hi[16] & (oth == elb)):          # found the binary
+                    with m.If(ej + 1 == ek):
+                        with m.If(ei + 2 == ek):
+                            m.d.sync += xw.eq(0)
+                            go("EZ0")                           # all pairs present: emit row
+                        with m.Else():
+                            m.d.sync += [ei.eq(ei + 1), ej.eq(ei + 2)]
+                            go("EP0")
+                    with m.Else():
+                        m.d.sync += ej.eq(ej + 1)
+                        go("EP0")
+                with m.Elif(os_ == oe):
+                    m.d.sync += ec.eq(enext)
+                    go("EB0")                                   # pair missing
+                with m.Else():
+                    go("EP5")
+            with m.Case(S["EZ0"]):                              # space, then zero the row (rhs = 1)
+                with m.If(xrow + xw_n > A):
+                    go("XEND")
+                with m.Else():
+                    aw_full(xrow + xw, Mux(xw == 0, 1, 0))
+                    m.d.sync += xw.eq(xw + 1)
+                    with m.If(xw + 1 == xw_n):
+                        m.d.sync += [ei.eq(0), eomode.eq(1)]
+                        go("EQ0")
+            with m.Case(S["EQ0"]):                              # set the variable bits
+                m.d.comb += wmr.addr.eq(ei)
+                with m.If(ei == ek):
+                    m.d.sync += xcw.eq(0)
+                    go("XE0")
+                with m.Else():
+                    go("EQ1")
+            with m.Case(S["EQ1"]):
+                ev = wmr.data[17:]                              # var = lit >> 1
+                m.d.sync += eqv.eq(ev)
+                m.d.comb += ar_reg.eq(xrow + (ev >> 5))
+                go("EQ2")
+            with m.Case(S["EQ2"]):
+                aw_full(xrow + (eqv >> 5), ar.data[:32] | (C(1, 32) << eqv[:5]))
+                m.d.sync += ei.eq(ei + 1)
+                go("EQ0")
             with m.Case(S["XEND"]):         # consistent / gave up: rebuild watches
-                m.d.sync += [xmode.eq(0), rlevel.eq(3), cl_i.eq(0)]
+                m.d.sync += [xmode.eq(0), eomode.eq(0), rlevel.eq(3), cl_i.eq(0)]
                 go("RD0")
 
             # ======================================================== symmetry pre-pass
