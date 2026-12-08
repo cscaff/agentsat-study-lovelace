@@ -161,6 +161,8 @@ static int redundant(int v0, unsigned levmask) {
 static int *cbase;
 /* ---- XOR detection + GF(2) elimination pre-pass: mirrors tools/model.py xor_ge ---- */
 static int xorge = 1; static i64 xor_rows;
+static int symb = 1; static i64 sym_n;
+static int sym_units(void);
 static int xor_ge(void);
 
 static int m0, *cstart, *clen, *clits, *ostart, *occl, Ltot;
@@ -406,6 +408,56 @@ static void vivify(void) {
     viv_ptr = s;
 }
 
+/* value-symmetry breaking pre-pass: mirrors tools/model.py sym_units (see there for soundness) */
+static int sym_units(void) {
+    if (unsat_f || tlen) return 0;
+    for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) clits[cstart[j] + i] = arena[cbase[j] + 2 + i] & LITMASK;
+    int *rowb = malloc(sizeof(int) * (n + 1)), *colv = malloc(sizeof(int) * (n + 1)), *vat = malloc(sizeof(int) * (n + 1));
+    for (int v = 0; v <= n; v++) rowb[v] = -1;
+    int rb = 0, Cn = 0, ok = 1; i64 steps = 0;
+    cyc += n;
+    for (int j = 0; j < m0 && ok; j++) {
+        int *c = &clits[cstart[j]], k = clen[j];
+        cyc += 2 * k + 2;
+        if (!(c[0] & 1)) {
+            for (int p = 0; p < k && ok; p++) {
+                int v = c[p] >> 1;
+                if ((c[p] & 1) || rowb[v] >= 0 || rb + p > n) { ok = 0; break; }
+                rowb[v] = rb; colv[v] = p; vat[rb + p] = v;
+            }
+            if (!ok) break;
+            if (Cn == 0) { if (k < 3) ok = 0; Cn = k; } else if (k != Cn) ok = 0;
+            rb += Cn;
+        } else if (k != 2 || !(c[1] & 1)) ok = 0;
+    }
+    if (ok && (Cn == 0 || rb != n)) ok = 0;
+    for (int j = 0; j < m0 && ok; j++) {
+        int *c = &clits[cstart[j]];
+        if (!(c[0] & 1)) continue;
+        int a = c[0] >> 1, b = c[1] >> 1;
+        cyc += 8;
+        if (colv[a] != colv[b] || rowb[a] == rowb[b]) { ok = 0; break; }
+        int c2 = colv[a] + 1; if (c2 == Cn) c2 = 0;
+        int la = 2 * vat[rowb[a] + c2] + 1, lb = 2 * vat[rowb[b] + c2] + 1, found = 0;
+        u32 cur = heads[la];
+        while (cur) {
+            if (++steps > (1 << 24)) { ok = 0; break; }
+            int ca = cur >> 1, w = cur & 1;
+            cyc += 3;
+            if ((arena[ca + 3] & END) && (int)(arena[ca + 3 - w] & LITMASK) == lb) { found = 1; break; }
+            cur = arena[ca + w];
+        }
+        if (!found) ok = 0;
+    }
+    if (ok) {
+        int R = n / Cn;
+        for (int i = 0; i < R && i < Cn - 1; i++)
+            for (int j = i + 1; j < Cn; j++) { assign(2 * vat[i * Cn + j] + 1, 0, 0); sym_n++; cyc += 2; }
+    }
+    free(rowb); free(colv); free(vat);
+    return 0;
+}
+
 static int xor_ge(void) {
     int Aw = A >> 1, fw = freep >> 1;
     if (Aw - fw < ((Ltot + m0) >> 1) + 4) return 0;
@@ -530,6 +582,7 @@ int main(int argc, char **argv) {
     keep_lbd = argc > 8 ? atoi(argv[8]) : 2;
     if (getenv("KEEPLBD")) keep_lbd = atoi(getenv("KEEPLBD"));
     vivn = getenv("VIVN") ? atoi(getenv("VIVN")) : 0;
+    if (getenv("SYMB")) symb = atoi(getenv("SYMB"));
     if (getenv("XORGE")) xorge = atoi(getenv("XORGE"));
     tier2 = getenv("TIER2") ? atoi(getenv("TIER2")) : 0;
     b3 = getenv("B3") ? atoi(getenv("B3")) : 0;
@@ -610,6 +663,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i <= n; i++) { prv[i] = i - 1; nxt[i] = i < n ? i + 1 : 0; stamp[i] = i; }
     first = n ? 1 : 0; last = n; stampctr = n; search = n; search_stamp = n; cyc += n + 4;
     i64 lu = 1, lv = 1, rlimit = luby_unit, since = 0, next_reduce = reduce_first, red_int = reduce_first;
+    if (!reject_f && !unsat_f && symb) sym_units();
     if (reject_f) res = "REJECT";
     else if (unsat_f) res = "UNSAT";
     else if (xorge && xor_ge()) res = "UNSAT";
