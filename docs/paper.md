@@ -45,21 +45,23 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
     variable set. If all 2^(k-1) sign patterns of one parity are present, the clauses imply an XOR,
     which is emitted as a GF(2) row (32-bit words, rhs in bit 0) in the free arena. Rows are reduced
     incrementally against a pivot table; a row reducing to 0 = 1 proves UNSAT. There is an effort
-    cap of 2^24 word operations.
+    cap of 2^24 word operations. Exactly-one constraints (a positive clause whose literal pairs all
+    have negative binaries) add the row XOR(vars) = 1; this decides perfect-matching formulas on
+    graphs with an odd number of vertices.
   - *Value-symmetry breaking.* The pass checks exactly that the instance is a colouring grid: the
     all-positive clauses all have length C and partition the variables into rows, every other
     clause is a negative binary on two rows in the same column, and every such binary has its
     column-shifted twin. Under those conditions every column permutation is a symmetry, and since
     all other clauses are negative a row may keep a single true variable. So the units
     x(i,j) = false for j > i preserve satisfiability. If any check fails, nothing is added.
-  - Both passes were fuzzed against pysat (over 9,000 random systems and grids, including near
+  - Both passes were fuzzed against pysat (over 12,000 random systems and grids, including near
     misses that must not trigger) and matched across RTL, Python model and C model.
 - **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state, so
   cycle counts are identical on re-solve. This is checked by tests.
 - **Timing.** Every arena read address comes from a register (a PCA/PCB/PCC pipeline in BCP). This
   change alone moved Fmax from about 65 to about 80–85 MHz. With the pre-passes, Fmax varied from
   66.7 to 82.3 MHz between place-and-route runs at a 75 MHz target, so the final clock is 65 MHz
-  (runs at that target: 73–78 MHz). Resources (SoC baseline subtracted): about 13.1k LUT, 3.3k FF,
+  (runs at that target: 71–78 MHz). Resources (SoC baseline subtracted): about 14.0k LUT, 3.5k FF,
   68 BRAM, 0 DSP.
 
 ## 2. The method
@@ -72,7 +74,7 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
   rule written down before any result existed. Between rounds the hardware agent was idle. The lead
   polled about once an hour, and long simulations ran in the background without the agent polling
   them.
-- **Spend.** About $205 up to the first design freeze; the two pre-pass rounds cost about $50 more. The early unconstrained
+- **Spend.** About $205 up to the first design freeze; the three pre-pass rounds cost about $80 more. The early unconstrained
   phase ran at about $5/h; after capping, the average was about $3/h.
 
 ### 2.2 Model locking
@@ -121,7 +123,7 @@ Any divergence between RTL and model is a bug and is found mechanically.
    any 1000 s outcome and cost Fmax margin, so it was not merged.
 5. **Look at the instances, not only the solver.** After the tuning optimum went flat, a short
    structural survey of the unsolved public instances, done by the lead agent in a few minutes of
-   Python, found two families that no amount of CDCL tuning would solve (CaDiCaL fails on them at 2M
+   Python, found three families that no amount of CDCL tuning would solve (CaDiCaL fails on them at 2M
    conflicts) but that small, exactly-checked pre-passes decide at once. Each pass was specified
    with its soundness argument before any code was written, and accepted only after model parity
    and fuzzing, because a wrong UNSAT in the final round means disqualification.
@@ -138,7 +140,9 @@ Any divergence between RTL and model is a bug and is found mechanically.
 | + focused/stable mode switching | 12 → 13 | board, 200 s |
 | + XOR/Gaussian elimination pre-pass | 19 → 24 | 1000 s, 70 instances |
 | + value-symmetry-breaking pre-pass | 24 → 28 | 1000 s, 70 instances |
+| + exactly-one rows in the XOR pass | 28 → 29 | 1000 s, 70 instances |
 | + XOR pre-pass, 65 MHz (submission-11) | 15 → 20 | board, 200 s |
+| + symmetry pre-pass (submission-12) | 20 → 24 | board, 200 s |
 
 Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive minimization
 with restart blocking; CaDiCaL-like rephase cycles; target phases; dense 3-literals-per-word layout.
@@ -164,4 +168,4 @@ and an Fmax margin rule when the toolchain allows timing failures.
 - **Costs.**
   - Model tokens: about $205 up to the design freeze (API-price accounting from the study budget).
   - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.
-  - Boards: 11 public-set entries of about 1–2 board-hours each on the competition runner.
+  - Boards: 13 public-set entries of about 1–2 board-hours each on the competition runner.
