@@ -31,6 +31,8 @@ class Model:
         self.sym, self.sym_n = sym, 0
         self.xor, self.xor_cap = xor, xor_cap
         self.xor_rows = 0
+        self.eo_rows = 0
+        self.eo_list = []
         self.walk_k = walk_k     # walk at every walk_k-th periodic reduce
         self.nred = 0
         # walk_shift > 0: probSAT walk at periodic reduces, tick budget
@@ -561,8 +563,27 @@ class Model:
             for l in c:
                 byvar.setdefault(l >> 1, []).append(j)
         piv = {}
-        prow = 0
-        ops = 0
+        st = {'prow': 0, 'ops': 0}
+
+        def add_row(row):
+            # None: continue; True: inconsistent; False: give up (no claim)
+            if mb + (st['prow'] + 1) * W > A_w:
+                return False
+            self.xor_rows += 1
+            while True:
+                vb = row & ~1
+                if vb == 0:
+                    return True if row & 1 else None
+                col = (vb & -vb).bit_length() - 1
+                if col in piv:
+                    st['ops'] += W
+                    if st['ops'] > self.xor_cap:
+                        return False
+                    row ^= piv[col]
+                else:
+                    piv[col] = row
+                    st['prow'] += 1
+                    return None
         for j, c in enumerate(cl):
             k = len(c)
             vs = [l >> 1 for l in c]
@@ -592,28 +613,55 @@ class Model:
                     req |= 1 << pt
             if mask & req != req:
                 continue
-            if mb + (prow + 1) * W > A_w:
-                return False
-            self.xor_rows += 1
             row = 1 - par
             for v in vs:
                 row |= 1 << v
-            while True:
-                vb = row & ~1
-                if vb == 0:
-                    if row & 1:
-                        return True
+            r = add_row(row)
+            if r is not None:
+                return r
+        # ---- exactly-one rows: all-positive clause with 2 <= k <= 64 distinct vars
+        # whose every pair (a, b) has the binary (-a v -b): XOR(vars) = 1.  Pairs are
+        # checked in order i < j by scanning the occurrence list of -a; each visited
+        # entry costs one op (same effort cap as the elimination).
+        occ = {}
+        for j, c in enumerate(cl):
+            for l in c:
+                occ.setdefault(l, []).append(j)
+        for j, c in enumerate(cl):
+            k = len(c)
+            if k < 2 or k > 64 or any(l & 1 for l in c):
+                continue
+            eo = True
+            for i1 in range(k - 1):
+                for i2 in range(i1 + 1, k):
+                    if c[i1] == c[i2]:
+                        eo = False
+                        break
+                    la, lb = c[i1] ^ 1, c[i2] ^ 1
+                    found = False
+                    for jj in occ.get(la, []):
+                        st['ops'] += 1
+                        if st['ops'] > self.xor_cap:
+                            return False
+                        d = cl[jj]
+                        if len(d) == 2 and (d[1] if d[0] == la else d[0]) == lb:
+                            found = True
+                            break
+                    if not found:
+                        eo = False
+                        break
+                if not eo:
                     break
-                col = (vb & -vb).bit_length() - 1
-                if col in piv:
-                    ops += W
-                    if ops > self.xor_cap:
-                        return False
-                    row ^= piv[col]
-                else:
-                    piv[col] = row
-                    prow += 1
-                    break
+            if not eo:
+                continue
+            self.eo_rows += 1
+            self.eo_list.append(j)
+            row = 1
+            for l in c:
+                row |= 1 << (l >> 1)
+            r = add_row(row)
+            if r is not None:
+                return r
         return False
 
     # ---- reduce (at level 0)
