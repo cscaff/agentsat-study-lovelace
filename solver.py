@@ -49,6 +49,7 @@ BI0 BI1 FS0 FS1 FS1B FS2R FS2 FS3 FS4 FS5 FS5B FS6 FS7 FMUL FPK0 FPK1
 FL0 FL1 FR0 FR1 FR2 FO0 FO0B FO1 FO2 FI3 FI4 FD3 FD4 FB WE0 WE1
 XW0 XP0 XC0 XC1 XC2 XC3 XCS XC4 XL0 XL1 XL2 XO0 XO1 XO2 XO3 XO4 XO5 XO6 XLN
 SY0 SA0 SA1 SA2 SA3 SAE SB0 SB1 SB2 SB3 SB4 SB5 SB6 SB7 SB8 SB9 SU0 SU1
+RM0 RB0 RB1 RB2 RB3 RB4 RB5 RB6 CA0 RU0 RU1
 XR0 XR1 XE0 XE1 XE2 XE3 XX0 XX1 XX2 XZ0 XZ1 XEND
 EB0 EB1 EB2 EP0 EP1 EP2 EP3 EP4 EP5 EP6 EP7 EZ0 EQ0 EQ1 EQ2
 DONE REJECT HALT""".split()
@@ -343,6 +344,13 @@ class Solver(Elaboratable):
         sy_i = Signal(VB + 1)
         sy_j = Signal(VB + 1)
         sy_base = Signal(VB + 2)
+        sy_mode = Signal(2)
+        sy_img = Signal()
+        sy_R = Signal(VB + 1)
+        sy_ri = Signal(VB + 1)
+        sy_col = Signal(VB + 1)
+        sy_colb = Signal(VB)
+        sy_rbbr = Signal(SW)
         # ---- XOR pre-pass state
         xmode = Signal()
         xw_n = Signal(VB - 3)
@@ -1868,7 +1876,8 @@ class Solver(Elaboratable):
                     wr(stw, cl_i[:VB], SMAX)
                     m.d.sync += cl_i.eq(cl_i + 1)
                     with m.If(cl_i[:VB] == n):
-                        m.d.sync += [sy_c.eq(1), sy_rb.eq(0), sy_C.eq(0), sy_steps.eq(0)]
+                        m.d.sync += [sy_c.eq(1), sy_rb.eq(0), sy_C.eq(0), sy_steps.eq(0), sy_R.eq(0),
+                                     sy_mode.eq(0)]
                         go("SA0")
             with m.Case(S["SA0"]):
                 m.d.comb += ar_reg.eq(sy_c)
@@ -1912,10 +1921,10 @@ class Solver(Elaboratable):
                     m.d.sync += sy_p.eq(sy_p + 1)
                     with m.If(sy_e):
                         ln = sy_p + 1
-                        with m.If(((sy_C == 0) & (ln < 3)) | ((sy_C != 0) & (ln != sy_C))):
+                        with m.If(((sy_C == 0) & (ln < 2)) | ((sy_C != 0) & (ln != sy_C))):
                             go("VINIT")
                         with m.Else():
-                            m.d.sync += [sy_C.eq(ln), sy_rb.eq(sy_rb + ln),
+                            m.d.sync += [sy_C.eq(ln), sy_rb.eq(sy_rb + ln), sy_R.eq(sy_R + 1),
                                          sy_c.eq(Mux(sy_first, sy_c + 2, sy_w + 1))]
                             go("SA0")
                     with m.Elif(sy_lane == 0):
@@ -1927,6 +1936,8 @@ class Solver(Elaboratable):
             with m.Case(S["SAE"]):
                 with m.If((sy_C == 0) | (sy_rb != n)):
                     go("VINIT")
+                with m.Elif(sy_C < 3):
+                    go("RM0")                       # column mode needs C >= 3
                 with m.Else():
                     m.d.sync += sy_c.eq(1)
                     go("SB0")
@@ -1955,7 +1966,7 @@ class Solver(Elaboratable):
                 m.d.comb += nr.addr.eq(sy_rba + c2)
                 m.d.sync += sy_rbb2.eq(str_.data + c2)
                 with m.If((pr.data != sy_cola) | (str_.data == sy_rba)):
-                    go("VINIT")
+                    go("RM0")                       # not a colouring grid: try row mode
                 with m.Else():
                     go("SB4")
             with m.Case(S["SB4"]):
@@ -1971,22 +1982,104 @@ class Solver(Elaboratable):
                 go("SB7")
             with m.Case(S["SB7"]):
                 m.d.comb += ar_reg.eq(sy_ptr[1:])
-                m.d.sync += sy_steps.eq(sy_steps + 1)
-                with m.If((sy_ptr == 0) | (sy_steps == (1 << 24))):
-                    go("VINIT")                         # not found / effort cap
+                with m.If(sy_ptr == 0):                 # binary not found
+                    with m.If(sy_mode == 0):
+                        go("RM0")
+                    with m.Else():
+                        go("VINIT")
+                with m.Elif(sy_steps == (1 << 24)):
+                    go("VINIT")                         # effort cap: no claim
                 with m.Else():
+                    m.d.sync += sy_steps.eq(sy_steps + 1)
                     go("SB8")
             with m.Case(S["SB8"]):
                 other = Mux(sy_ptr[0], lane_lo, lane_hi)
                 m.d.comb += ar_reg.eq(sy_ptr[1:] + 1)
-                with m.If(lane_hi[16] & (other[:LW] == sy_lb)):
-                    m.d.sync += sy_c.eq(sy_c + 2)
-                    go("SB0")
+                with m.If(lane_hi[16] & (other[:LW] == sy_lb)):   # found
+                    with m.If(sy_mode == 0):
+                        m.d.sync += sy_c.eq(sy_c + 2)
+                        go("SB0")
+                    with m.Elif(sy_mode == 2):
+                        m.d.sync += sy_col.eq(sy_col + 1)
+                        go("CA0")
+                    with m.Elif(sy_img == 0):
+                        m.d.sync += sy_img.eq(1)
+                        go("RB4")
+                    with m.Else():
+                        m.d.sync += sy_c.eq(sy_c + 2)
+                        go("RB0")
                 with m.Else():
                     go("SB9")
             with m.Case(S["SB9"]):
                 m.d.sync += sy_ptr.eq(Mux(sy_ptr[0], lane_hi, lane_lo)[:PW])
                 go("SB7")
+            # ---- row mode (R17): rows interchangeable, at most one row per column
+            with m.Case(S["RM0"]):
+                m.d.sync += [sy_c.eq(1), sy_mode.eq(1)]
+                with m.If(sy_R < 2):
+                    go("VINIT")
+                with m.Else():
+                    go("RB0")
+            with m.Case(S["RB0"]):
+                m.d.comb += ar_reg.eq(sy_c)
+                with m.If(sy_c == lstart):
+                    m.d.sync += [sy_col.eq(0), sy_mode.eq(2)]
+                    go("CA0")
+                with m.Else():
+                    go("RB1")
+            with m.Case(S["RB1"]):
+                m.d.sync += [sy_a.eq(var(lane_lo[:LW])), sy_b.eq(var(lane_hi[:LW]))]
+                m.d.comb += [str_.addr.eq(var(lane_lo[:LW])), pr.addr.eq(var(lane_lo[:LW]))]
+                with m.If(lane_lo[0] == 0):             # row clause: skip it
+                    m.d.sync += sy_c.eq(sy_c + 2 + ((sy_C - 1) >> 1))
+                    go("RB0")
+                with m.Else():
+                    go("RB2")
+            with m.Case(S["RB2"]):
+                m.d.sync += [sy_rba.eq(str_.data), sy_cola.eq(pr.data)]
+                m.d.comb += [str_.addr.eq(sy_b), pr.addr.eq(sy_b)]
+                go("RB3")
+            with m.Case(S["RB3"]):
+                m.d.sync += [sy_rbbr.eq(str_.data), sy_colb.eq(pr.data), sy_img.eq(0)]
+                go("RB4")
+            with m.Case(S["RB4"]):
+                def sig(b0):
+                    sw = Mux(b0 == 0, sy_C, Mux(b0 == sy_C, 0, b0))
+                    cy = Mux(b0 + sy_C == n, 0, b0 + sy_C)
+                    return Mux(sy_img, cy, sw)
+                m.d.comb += nr.addr.eq(sig(sy_rba) + sy_cola)
+                m.d.sync += sy_rbb2.eq(sig(sy_rbbr) + sy_colb)
+                go("RB5")
+            with m.Case(S["RB5"]):
+                m.d.sync += sy_la.eq(Cat(C(1, 1), nr.data))
+                m.d.comb += nr.addr.eq(sy_rbb2)
+                go("RB6")
+            with m.Case(S["RB6"]):
+                m.d.sync += sy_lb.eq(Cat(C(1, 1), nr.data))
+                m.d.comb += hr.addr.eq(sy_la)
+                go("SB6")
+            with m.Case(S["CA0"]):                      # column AMO: (-x(0,c) v -x(1,c))
+                m.d.comb += nr.addr.eq(sy_col)
+                m.d.sync += sy_rbb2.eq(sy_C + sy_col)
+                with m.If(sy_col == sy_C):
+                    m.d.sync += [sy_ri.eq(0), sy_col.eq(0), sy_base.eq(0)]
+                    go("RU0")
+                with m.Else():
+                    go("RB5")
+            with m.Case(S["RU0"]):                      # units -x(i,c), c < i or c > C-R+i
+                m.d.comb += nr.addr.eq(sy_base + sy_col)
+                with m.If(sy_ri == sy_R):
+                    go("VINIT")
+                with m.Else():
+                    go("RU1")
+            with m.Case(S["RU1"]):
+                with m.If((sy_col < sy_ri) | (sy_col + sy_R > sy_C + sy_ri)):
+                    assign(Cat(C(1, 1), nr.data), 0, 0)
+                with m.If(sy_col + 1 == sy_C):
+                    m.d.sync += [sy_col.eq(0), sy_ri.eq(sy_ri + 1), sy_base.eq(sy_base + sy_C)]
+                with m.Else():
+                    m.d.sync += sy_col.eq(sy_col + 1)
+                go("RU0")
             with m.Case(S["SU0"]):                      # units -x(i, j), j > i
                 m.d.comb += nr.addr.eq(sy_base + sy_j)
                 with m.If((sy_base >= n) | (sy_i + 1 >= sy_C)):
