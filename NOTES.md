@@ -362,3 +362,7 @@ Validation:
   stamp data. After the fix, SoC pnr at the 65 target, 4 runs: 76.1 / 77.9 / 76.8 / 73.2 MHz.
 - Resources (SoC subtracted): ~13.1k LUT, 3.3k FF, 68 BRAM, 0 DSP.
 - 2026-12-08 17:35 lead: submission-12 (ad977ad) scored 24/70, score 300.528, rank 2, and is now the final-entry solver. The paper was updated in a288811 (after the tag); tag a paper-only resubmission once the 3 h spacing allows.
+
+### Round 16 (hw, cap $30): exactly-one constraints as GE rows (started 2026-12-08 17:45)
+- A positive clause whose var pairs all have negative binaries implies XOR = 1. With these rows, MRB0-106 (perfect matching on K21, odd vertex count) becomes GE-inconsistent; nothing else on the public set changes (tools/xor/eo.py).
+- Commit due 2026-12-09 04:00. If this round fails, submission-12 stays final.
