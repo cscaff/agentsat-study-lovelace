@@ -159,6 +159,10 @@ static int redundant(int v0, unsigned levmask) {
 }
 /* original-clause occurrence lists (built once in C; HW would rebuild per walk, charged in cycles) */
 static int *cbase;
+/* ---- XOR detection + GF(2) elimination pre-pass: mirrors tools/model.py xor_ge ---- */
+static int xorge = 1; static i64 xor_rows;
+static int xor_ge(void);
+
 static int m0, *cstart, *clen, *clits, *ostart, *occl, Ltot;
 static unsigned long long wrs = 88172645463325252ULL;
 static unsigned wrnd(void) { wrs ^= wrs << 13; wrs ^= wrs >> 7; wrs ^= wrs << 17; return (unsigned)(wrs >> 11); }
@@ -402,6 +406,74 @@ static void vivify(void) {
     viv_ptr = s;
 }
 
+static int xor_ge(void) {
+    int Aw = A >> 1, fw = freep >> 1;
+    if (Aw - fw < ((Ltot + m0) >> 1) + 4) return 0;
+    int W = (n + 1 + 31) >> 5;
+    int mb = fw + ((Ltot + 1) >> 1) + 1;
+    for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) clits[cstart[j] + i] = arena[cbase[j] + 2 + i] & LITMASK;
+    cyc += 8 * (i64)Ltot + 3 * (i64)n + 2 * m0;        /* occurrence lists + pivot-table clear */
+    /* clauses by variable (C-model convenience; HW uses the literal occurrence lists) */
+    int *vstart = calloc(n + 2, sizeof(int)), *vl = malloc(sizeof(int) * (Ltot + 1)), *fill = calloc(n + 2, sizeof(int));
+    for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) vstart[(clits[cstart[j] + i] >> 1) + 1]++;
+    for (int v = 1; v <= n + 1; v++) vstart[v] += vstart[v - 1];
+    for (int j = 0; j < m0; j++) for (int i = 0; i < clen[j]; i++) { int v = clits[cstart[j] + i] >> 1; vl[vstart[v] + fill[v]++] = j; }
+    u32 **piv = calloc(n + 1, sizeof(u32 *));
+    u32 *row = malloc(sizeof(u32) * W);
+    int prow = 0, result = 0; i64 ops = 0;
+    for (int j = 0; j < m0 && !result; j++) {
+        int k = clen[j], *c = &clits[cstart[j]];
+        cyc += 4;
+        if (k < 2 || k > 5) continue;
+        int vs[5], par = 0, sv = 1 << 30, distinct = 1;
+        for (int i = 0; i < k; i++) { vs[i] = c[i] >> 1; par ^= c[i] & 1; if (vs[i] < sv) sv = vs[i]; }
+        for (int a = 0; a < k; a++) for (int b = a + 1; b < k; b++) if (vs[a] == vs[b]) distinct = 0;
+        if (!distinct) continue;
+        u32 mask = 0; int dup = 0;
+        for (int o = vstart[sv]; o < vstart[sv + 1]; o++) {
+            int jj = vl[o], *d = &clits[cstart[jj]];
+            cyc += 5;
+            if (clen[jj] != k) continue;
+            int pat = 0, ok = 1, used = 0;
+            for (int i = 0; i < k && ok; i++) {
+                int v = d[i] >> 1, pos = -1;
+                for (int q = 0; q < k; q++) if (vs[q] == v) pos = q;
+                if (pos < 0 || (used >> pos & 1)) ok = 0; else { used |= 1 << pos; pat |= (d[i] & 1) << pos; }
+            }
+            if (!ok) continue;
+            mask |= 1u << pat;
+            if (jj < j && (__builtin_popcount(pat) & 1) == par) dup = 1;
+        }
+        if (dup) continue;
+        u32 req = 0;
+        for (int pt = 0; pt < (1 << k); pt++) if ((__builtin_popcount(pt) & 1) == par) req |= 1u << pt;
+        if ((mask & req) != req) continue;
+        if (mb + (prow + 1) * W > Aw) break;
+        xor_rows++;
+        memset(row, 0, sizeof(u32) * W);
+        row[0] = 1 - par;
+        for (int i = 0; i < k; i++) row[vs[i] >> 5] |= 1u << (vs[i] & 31);
+        cyc += W;
+        for (;;) {
+            int col = -1;
+            for (int w = 0; w < W && col < 0; w++) { u32 x = row[w] & (w ? ~0u : ~1u); cyc += 2; if (x) col = w * 32 + __builtin_ctz(x); }
+            if (col < 0) { if (row[0] & 1) result = 1; break; }
+            if (piv[col]) {
+                ops += W; if (ops > (1 << 24)) goto done;
+                for (int w = 0; w < W; w++) row[w] ^= piv[col][w];
+                cyc += 3 * W + 2;
+            } else {
+                piv[col] = malloc(sizeof(u32) * W); memcpy(piv[col], row, sizeof(u32) * W);
+                prow++; cyc += 2; break;
+            }
+        }
+    }
+done:
+    for (int v = 0; v <= n; v++) free(piv[v]);
+    free(piv); free(row); free(vstart); free(vl); free(fill);
+    return result;
+}
+
 static void reduce(int lvl) {
     viv_ptr = 0;   /* compaction moves clauses: restart the vivification scan */
     reduces++;
@@ -458,6 +530,7 @@ int main(int argc, char **argv) {
     keep_lbd = argc > 8 ? atoi(argv[8]) : 2;
     if (getenv("KEEPLBD")) keep_lbd = atoi(getenv("KEEPLBD"));
     vivn = getenv("VIVN") ? atoi(getenv("VIVN")) : 0;
+    if (getenv("XORGE")) xorge = atoi(getenv("XORGE"));
     tier2 = getenv("TIER2") ? atoi(getenv("TIER2")) : 0;
     b3 = getenv("B3") ? atoi(getenv("B3")) : 0;
     SMAX = (1 << sb) - 1;
@@ -539,6 +612,7 @@ int main(int argc, char **argv) {
     i64 lu = 1, lv = 1, rlimit = luby_unit, since = 0, next_reduce = reduce_first, red_int = reduce_first;
     if (reject_f) res = "REJECT";
     else if (unsat_f) res = "UNSAT";
+    else if (xorge && xor_ge()) res = "UNSAT";
     else for (;;) {
         int confl = propagate();
         if (confl) {

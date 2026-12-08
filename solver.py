@@ -33,6 +33,7 @@ KEEP_LBD = 2
 EMA = True       # glucose-style EMA restarts (else Luby)
 WALK_SHIFT = 9   # probSAT walk budget: (conflicts since last walk) << 9 ticks; 0 = off
 WALK_K = 4       # walk at every WALK_K-th periodic reduce (power of 2)
+XOR = True       # XOR detection + Gaussian elimination pre-pass (UNSAT proofs only)
 MODE = 5000      # alternate focused (EMA) / stable (Luby) phases; first switch after MODE conflicts
 SORT_CAP = 256   # analyzed vars are bumped in stamp order when there are <= SORT_CAP
 
@@ -45,6 +46,8 @@ D0 DS RS0 RS1 B0 B1 B2 BEND RD0 RO0 RO1 RO2 RO3 RL0 RL1 RL2 RL3 RL4 RDONE
 WK0 WCL WPX0 WPX1 IT_RD IT_LAT IT_LIT C_B F_B T_B T_END T_END2 IT_ADV
 BI0 BI1 FS0 FS1 FS1B FS2R FS2 FS3 FS4 FS5 FS5B FS6 FS7 FMUL FPK0 FPK1
 FL0 FL1 FR0 FR1 FR2 FO0 FO0B FO1 FO2 FI3 FI4 FD3 FD4 FB WE0 WE1
+XW0 XP0 XC0 XC1 XC2 XC3 XCS XC4 XL0 XL1 XL2 XO0 XO1 XO2 XO3 XO4 XO5 XO6 XLN
+XR0 XR1 XE0 XE1 XE2 XE3 XX0 XX1 XX2 XZ0 XZ1 XEND
 DONE REJECT HALT""".split()
 S = {name: i for i, name in enumerate(STATES)}
 
@@ -56,7 +59,8 @@ class Solver(Elaboratable):
 
     def __init__(self, vb=VB, aw=AW, sw=SW, luby_unit=LUBY_UNIT,
                  reduce_first=REDUCE_FIRST, reduce_inc=REDUCE_INC, keep_lbd=KEEP_LBD, ema=EMA, sort_cap=SORT_CAP,
-                 mode=MODE, walk_shift=WALK_SHIFT, walk_k=WALK_K, adepth=None):
+                 mode=MODE, walk_shift=WALK_SHIFT, walk_k=WALK_K, adepth=None, xor=XOR):
+        self.xor = xor
         self.walk_shift = walk_shift
         self.walk_k = walk_k
         self.adepth = adepth or (ADEPTH if aw == AW else 2 ** aw)
@@ -295,6 +299,103 @@ class Solver(Elaboratable):
         self.dbg = dict(nu=nu, bestnu=bestnu, ticks=ticks, xs=xs, wlimit=wlimit, ol_lits=ol_lits, ol_cls=ol_cls, fq=fq, flit=flit, th=th, fsum=fsum, s_ia=s_ia, s_ib=s_ib, s_ea=s_ea, s_eb=s_eb, s_o=s_o, sw_w=sw_w, s_lo=s_lo, s_ha=s_ha, s_hb=s_hb, sbra=sbr.addr, sbrd=sbr.data, bv=bv, s_src=s_src, sorted_=sorted_, mq=mq, mi=mi, mj=mj, hk=hk, xl=xl, dl=dl, tlen=tlen, free=free, lbd=lbd, nlearn=nlearn, acnt=acnt,
                         maxlvl=maxlvl, uip=uip, since=since, ema_fast=ema_fast, ema_slow=ema_slow)
 
+        # ---- XOR pre-pass state
+        xmode = Signal()
+        xw_n = Signal(VB - 3)
+        xmb = Signal(AW + 2)
+        xrow = Signal(AW + 2)
+        xprow = Signal(VB + 2)
+        xops = Signal(26)
+        xc = Signal(AW + 1)
+        xc2 = Signal(AW + 1)
+        xnext = Signal(AW + 1)
+        xk = Signal(3)
+        xlit = [Signal(LW, name=f"xl{ii}") for ii in range(5)]
+        dl_ = [Signal(LW, name=f"xd{ii}") for ii in range(5)]
+        dk = Signal(3)
+        dq = Signal(AW)
+        xpar = Signal()
+        xsv = Signal(VB)
+        xmask = Signal(32)
+        xdup = Signal()
+        xli = Signal()
+        xw = Signal(VB - 3)
+        xcw = Signal(VB - 3)
+        xcol = Signal(VB + 2)
+        xpv = Signal(AW)
+        xpd = Signal(32)
+        # candidate c (literals xlit[0..xk-1])
+        xvalid = [Signal(name=f"xvalid{ii}") for ii in range(5)]
+        for ii in range(5):
+            m.d.comb += xvalid[ii].eq(xk > ii)
+        xvs = [x[1:] for x in xlit]
+        xdist_c = Signal()
+        xdist = C(1, 1)
+        for ia in range(5):
+            for ib in range(ia + 1, 5):
+                xdist = xdist & ~(xvalid[ib] & (xvs[ia] == xvs[ib]))
+        m.d.comb += xdist_c.eq(xdist)
+        xpar_c = Signal()
+        m.d.comb += xpar_c.eq(Cat(*[xlit[ii][0] & xvalid[ii] for ii in range(5)]).xor())
+        xsv_c = Signal(VB)
+        mn = xvs[0]
+        for ii in range(1, 5):
+            tt = Signal(VB, name=f"xmin{ii}")
+            m.d.comb += tt.eq(Mux(xvalid[ii] & (xvs[ii] < mn), xvs[ii], mn))
+            mn = tt
+        m.d.comb += xsv_c.eq(mn)
+        reqs = []
+        for kk in range(2, 6):
+            for pp in (0, 1):
+                rq = 0
+                for pt in range(1 << kk):
+                    if bin(pt).count('1') % 2 == pp:
+                        rq |= 1 << pt
+                reqs.append((kk, pp, rq))
+        xreq_c = Signal(32)
+        for kk, pp, rq in reqs:
+            with m.If((xk == kk) & (xpar == pp)):
+                m.d.comb += xreq_c.eq(rq)
+        # match of d (literals dl_[0..dk-1]) against c
+        dvs = [x[1:] for x in dl_]
+        dmatch_c = Signal()
+        dpat_c = Signal(5)
+        dpar_c = Signal()
+        xok = (dk == xk)
+        for ia in range(5):
+            for ib in range(ia + 1, 5):
+                xok = xok & ~((dk > ib) & (dvs[ia] == dvs[ib]))
+        patbits = []
+        for ii in range(5):
+            inset = C(0, 1)
+            for qq in range(5):
+                hit = xvalid[qq] & (dvs[ii] == xvs[qq])
+                inset = inset | hit
+            xok = xok & (~(dk > ii) | inset)
+        xpat = Signal(5)
+        pbits = []
+        for qq in range(5):
+            bq = C(0, 1)
+            for ii in range(5):
+                bq = bq | ((dk > ii) & xvalid[qq] & (dvs[ii] == xvs[qq]) & dl_[ii][0])
+            pbits.append(bq)
+        m.d.comb += [dmatch_c.eq(xok), dpat_c.eq(Cat(*pbits)), dpar_c.eq(Cat(*pbits).xor())]
+        # row word xw of the candidate's row
+        xrowbits_c = Signal(32)
+        rb = Mux(xw == 0, ~xpar, 0)
+        for ii in range(5):
+            tt = Signal(32, name=f"xrb{ii}")
+            m.d.comb += tt.eq(Mux(xvalid[ii] & ((xvs[ii] >> 5) == xw), C(1, 32) << xvs[ii][:5], 0))
+            rb = rb | tt
+        m.d.comb += xrowbits_c.eq(rb)
+
+        def ctz32(x):
+            r = Signal(5)
+            for i in reversed(range(32)):
+                with m.If(x[i]):
+                    m.d.comb += r.eq(i)
+            return r
+
         # ------------------------------------------------------------ helpers
         def var(lit):
             return lit[1:]
@@ -519,7 +620,10 @@ class Solver(Elaboratable):
                 with m.If(vi_i > n):
                     m.d.sync += [first.eq(Mux(n == 0, 0, 1)), last.eq(n), search.eq(n),
                                  search_stamp.eq(n), stampctr.eq(n), qhead.eq(0), dl.eq(0)]
-                    go("P0")
+                    if self.xor:
+                        go("XW0")
+                    else:
+                        go("P0")
                 with m.Else():
                     wr(pw, vi_i, vi_i - 1)
                     wr(nw, vi_i, Mux(vi_i == n, 0, vi_i + 1))
@@ -1099,6 +1203,9 @@ class Solver(Elaboratable):
                     with m.If(wpass == 0):
                         m.d.sync += [wi.eq(0), wsum.eq(0)]
                         go("WPX0")
+                    with m.Elif((wpass == 1) & xmode):
+                        m.d.sync += cl_i.eq(0)
+                        go("XP0")
                     with m.Elif(wpass == 1):
                         m.d.sync += [wpass.eq(2), it_c.eq(1), it_w.eq(1), it_first.eq(1), tcnt.eq(0)]
                     with m.Else():
@@ -1368,6 +1475,207 @@ class Solver(Elaboratable):
                 go("WE0")
 
             # ======================================================== done
+            # ======================================================== XOR / GE pre-pass
+            # Mirrors tools/model.py xor_ge().  Runs once after VINIT, before BCP.
+            # Occurrence lists come from the walk's count/fill passes (xmode=1);
+            # rows (W words of 32 bits, bit v = var v, bit 0 = rhs) live in the
+            # free arena from word xmb; reason[] holds the pivot row address per var.
+            # The watch lists are rebuilt afterwards by a keep-all reduce (rlevel 3).
+            with m.Case(S["XW0"]):
+                m.d.sync += [xw_n.eq((n + 32) >> 5), xmb.eq(free + ((ol_lits + 1) >> 1) + 1),
+                             wb.eq(Cat(C(0, 1), free)), ub.eq(Cat(C(0, 1), free) + ol_lits),
+                             cl_i.eq(0), xops.eq(0), xprow.eq(0)]
+                with m.If((A - free) < ((ol_lits + ol_cls) >> 1) + 4):
+                    go("P0")
+                with m.Else():
+                    m.d.sync += xmode.eq(1)
+                    go("WCL")
+            with m.Case(S["XP0"]):          # clear the pivot table (reason memory)
+                wr(rw, cl_i[:VB], 0)
+                m.d.sync += cl_i.eq(cl_i + 1)
+                with m.If(cl_i[:VB] == n):
+                    m.d.sync += [xc.eq(1), xrow.eq(xmb)]
+                    go("XC0")
+            # ---- read candidate clause c at word xc (up to 5 literals)
+            with m.Case(S["XC0"]):
+                m.d.comb += ar_reg.eq(xc)
+                with m.If(xc == lstart):
+                    go("XEND")
+                with m.Else():
+                    go("XC1")
+            with m.Case(S["XC1"]):
+                m.d.sync += [xlit[0].eq(lane_lo[:LW]), xlit[1].eq(lane_hi[:LW]), xc2.eq(xc + 2)]
+                m.d.comb += ar_reg.eq(xc + 2)
+                with m.If(lane_hi[16]):
+                    m.d.sync += [xk.eq(2), xnext.eq(xc + 2)]
+                    go("XC4")
+                with m.Else():
+                    go("XC2")
+            with m.Case(S["XC2"]):
+                m.d.sync += [xlit[2].eq(lane_lo[:LW]), xlit[3].eq(lane_hi[:LW])]
+                m.d.comb += ar_reg.eq(xc2 + 1)
+                with m.If(lane_lo[16] | lane_hi[16]):
+                    m.d.sync += [xk.eq(Mux(lane_lo[16], 3, 4)), xnext.eq(xc2 + 1)]
+                    go("XC4")
+                with m.Else():
+                    go("XC3")
+            with m.Case(S["XC3"]):
+                m.d.sync += xlit[4].eq(lane_lo[:LW])
+                with m.If(lane_lo[16]):
+                    m.d.sync += [xk.eq(5), xnext.eq(xc2 + 2)]
+                    go("XC4")
+                with m.Elif(lane_hi[16]):
+                    m.d.sync += xc.eq(xc2 + 2)          # length 6: skip
+                    go("XC0")
+                with m.Else():
+                    m.d.sync += [rwd.eq(xc2 + 2), rwd1.eq(xc2 + 3)]
+                    m.d.comb += ar_reg.eq(xc2 + 2)
+                    go("XCS")
+            with m.Case(S["XCS"]):          # skip a long clause: scan for END
+                m.d.comb += ar_reg.eq(rwd1)
+                m.d.sync += [rwd.eq(rwd1), rwd1.eq(rwd1 + 1)]
+                with m.If(lane_lo[16] | lane_hi[16]):
+                    m.d.sync += xc.eq(rwd1)
+                    go("XC0")
+            with m.Case(S["XC4"]):          # candidate checks
+                m.d.sync += [xpar.eq(xpar_c), xsv.eq(xsv_c), xmask.eq(0), xdup.eq(0), xli.eq(0)]
+                with m.If(xdist_c):
+                    go("XL0")
+                with m.Else():
+                    m.d.sync += xc.eq(xnext)
+                    go("XC0")
+            # ---- scan the occurrence lists of literals 2*sv and 2*sv+1
+            with m.Case(S["XL0"]):
+                m.d.comb += hr.addr.eq(Cat(xli, xsv) - 1)
+                go("XL1")
+            with m.Case(S["XL1"]):
+                m.d.comb += hr.addr.eq(Cat(xli, xsv))
+                m.d.sync += [os_.eq(hr.data), oa.eq(wb + hr.data)]
+                go("XL2")
+            with m.Case(S["XL2"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                m.d.sync += oe.eq(hr.data)
+                with m.If(hr.data == os_):
+                    go("XLN")
+                with m.Else():
+                    go("XO0")
+            with m.Case(S["XO0"]):          # occurrence entry = count-word address d+1
+                m.d.sync += dq.eq(Mux(oa[0], lane_hi, lane_lo)[:AW] - 1)
+                go("XO1")
+            with m.Case(S["XO1"]):
+                m.d.comb += ar_reg.eq(dq)
+                go("XO2")
+            with m.Case(S["XO2"]):
+                m.d.sync += [dl_[0].eq(lane_lo[:LW]), dl_[1].eq(lane_hi[:LW])]
+                m.d.comb += ar_reg.eq(dq + 2)
+                with m.If(lane_hi[16]):
+                    m.d.sync += dk.eq(2)
+                    go("XO5")
+                with m.Else():
+                    go("XO3")
+            with m.Case(S["XO3"]):
+                m.d.sync += [dl_[2].eq(lane_lo[:LW]), dl_[3].eq(lane_hi[:LW])]
+                m.d.comb += ar_reg.eq(dq + 3)
+                with m.If(lane_lo[16] | lane_hi[16]):
+                    m.d.sync += dk.eq(Mux(lane_lo[16], 3, 4))
+                    go("XO5")
+                with m.Else():
+                    go("XO4")
+            with m.Case(S["XO4"]):
+                m.d.sync += [dl_[4].eq(lane_lo[:LW]), dk.eq(Mux(lane_lo[16], 5, 6))]
+                go("XO5")
+            with m.Case(S["XO5"]):          # match d against c
+                with m.If(dmatch_c):
+                    m.d.sync += xmask.eq(xmask | (C(1, 32) << dpat_c))
+                    with m.If((dq < xc) & (dpar_c == xpar)):
+                        m.d.sync += xdup.eq(1)
+                m.d.sync += [os_.eq(os_ + 1), oa.eq(oa + 1)]
+                go("XO6")
+            with m.Case(S["XO6"]):
+                m.d.comb += ar_reg.eq(oa[1:])
+                with m.If(os_ == oe):
+                    go("XLN")
+                with m.Else():
+                    go("XO0")
+            with m.Case(S["XLN"]):
+                with m.If(xli == 0):
+                    m.d.sync += xli.eq(1)
+                    go("XL0")
+                with m.Else():
+                    go("XR0")
+            # ---- emit row
+            with m.Case(S["XR0"]):
+                with m.If(xdup | ((xmask & xreq_c) != xreq_c)):
+                    m.d.sync += xc.eq(xnext)
+                    go("XC0")
+                with m.Elif(xrow + xw_n > A):
+                    go("XEND")                  # matrix does not fit: no claim
+                with m.Else():
+                    m.d.sync += xw.eq(0)
+                    go("XR1")
+            with m.Case(S["XR1"]):
+                aw_full(xrow + xw, xrowbits_c)
+                m.d.sync += xw.eq(xw + 1)
+                with m.If(xw + 1 == xw_n):
+                    m.d.sync += xcw.eq(0)
+                    go("XE0")
+            # ---- eliminate: lowest set variable bit
+            with m.Case(S["XE0"]):
+                m.d.comb += ar_reg.eq(xrow + xcw)
+                go("XE1")
+            with m.Case(S["XE1"]):
+                xv = Signal(32)
+                m.d.comb += xv.eq(ar.data[:32] & Mux(xcw == 0, 0xFFFFFFFE, 0xFFFFFFFF))
+                m.d.sync += xcol.eq(Cat(ctz32(xv), xcw))
+                with m.If(xv == 0):
+                    with m.If(xcw + 1 == xw_n):
+                        go("XZ0")               # all variable bits zero
+                    with m.Else():
+                        m.d.sync += xcw.eq(xcw + 1)
+                        go("XE0")
+                with m.Else():
+                    go("XE2")
+            with m.Case(S["XE2"]):
+                m.d.comb += rr.addr.eq(xcol)
+                go("XE3")
+            with m.Case(S["XE3"]):
+                with m.If(rr.data == 0):
+                    wr(rw, xcol, xrow)          # new pivot
+                    m.d.sync += [xrow.eq(xrow + xw_n), xprow.eq(xprow + 1), xc.eq(xnext)]
+                    go("XC0")
+                with m.Elif(xops + xw_n > (1 << 24)):
+                    go("XEND")                  # effort cap: no claim
+                with m.Else():
+                    m.d.sync += [xpv.eq(rr.data), xops.eq(xops + xw_n), xw.eq(0)]
+                    go("XX0")
+            with m.Case(S["XX0"]):          # row ^= pivot row (all W words)
+                m.d.comb += ar_reg.eq(xpv + xw)
+                go("XX1")
+            with m.Case(S["XX1"]):
+                m.d.sync += xpd.eq(ar.data[:32])
+                m.d.comb += ar_reg.eq(xrow + xw)
+                go("XX2")
+            with m.Case(S["XX2"]):
+                aw_full(xrow + xw, ar.data[:32] ^ xpd)
+                m.d.sync += xw.eq(xw + 1)
+                with m.If(xw + 1 == xw_n):
+                    go("XE0")
+                with m.Else():
+                    go("XX0")
+            with m.Case(S["XZ0"]):          # zero row: rhs decides
+                m.d.comb += ar_reg.eq(xrow)
+                go("XZ1")
+            with m.Case(S["XZ1"]):
+                with m.If(ar.data[0]):
+                    m.d.sync += res.eq(2)
+                    go("DONE")
+                with m.Else():
+                    m.d.sync += xc.eq(xnext)
+                    go("XC0")
+            with m.Case(S["XEND"]):         # consistent / gave up: rebuild watches
+                m.d.sync += [xmode.eq(0), rlevel.eq(3), cl_i.eq(0)]
+                go("RD0")
+
             with m.Case(S["DONE"]):
                 m.d.comb += self.done.eq(1)
                 go("HALT")
