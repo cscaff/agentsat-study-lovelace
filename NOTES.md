@@ -361,3 +361,4 @@ Validation:
 - Timing: the first build gave 65-73 MHz. Cause: a conditional arena address in SA3 that depended on
   stamp data. After the fix, SoC pnr at the 65 target, 4 runs: 76.1 / 77.9 / 76.8 / 73.2 MHz.
 - Resources (SoC subtracted): ~13.1k LUT, 3.3k FF, 68 BRAM, 0 DSP.
+- 2026-12-08 17:35 lead: submission-12 (ad977ad) scored 24/70, score 300.528, rank 2, and is now the final-entry solver. The paper was updated in a288811 (after the tag); tag a paper-only resubmission once the 3 h spacing allows.
