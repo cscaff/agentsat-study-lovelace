@@ -106,6 +106,8 @@ static void renumber(void) {
     while (v) { i++; stamp[v] = i; if (v == search) search_stamp = i; v = nxt[v]; cyc += 2; }
     stampctr = i;
 }
+static int tier2, b3;
+static void vivify(void);
 static int redpol, rshift = 2, rmin = 50;
 static int vsids; static double *act, vinc = 1.0, vdecay = 0.95; static int *heap, *hpos, hsize;
 static void hup(int i) { int v = heap[i]; while (i > 0) { int p = (i - 1) / 2; if (act[heap[p]] >= act[v]) break; heap[i] = heap[p]; hpos[heap[i]] = i; i = p; } heap[i] = v; hpos[v] = i; }
@@ -339,7 +341,69 @@ static void analyze(int confl) {
     assign(uip, maxlvl, an);
 }
 
+/* ---- vivification of learned clauses (idea A) ----
+   At level 0 after a periodic reduce: for up to vivn learned clauses with lbd <= 6
+   (round-robin over the learned region), assign the negations of the literals one
+   by one at a temporary level and propagate. On conflict after i literals, or when a
+   later literal becomes true, the clause shrinks to that prefix (+ the true literal).
+   The shortened copy is appended to the arena and the old one is marked for deletion. */
+static int vivn; static int viv_ptr; static i64 viv_tried, viv_short, viv_lits_saved;
+static void vivify(void) {
+    if (propagate()) return;              /* level-0 conflict: main loop reports UNSAT */
+    int done = 0, s = viv_ptr;
+    if (s < lstart || s >= freep) s = lstart;
+    int wrapped = 0;
+    while (done < vivn) {
+        if (s >= freep) { if (wrapped) break; s = lstart; wrapped = 1; continue; }
+        int lbd = arena[s], a = s + 2, k = a + 2;
+        while (!(arena[k] & END)) k++;
+        int len = k - a - 1, next = (k + 2) & ~1;
+        cyc += 2;
+        if (lbd > 6 || lbd == 63) { s = next; continue; }
+        done++; viv_tried++;
+        int lits[64], nl = 0, sat = 0;
+        for (int i = 0; i < len && nl < 64; i++) {
+            int l = arena[a + 2 + i] & LITMASK, v = litval(l);
+            if (v > 0) { sat = 1; break; }
+            lits[nl++] = l;
+        }
+        cyc += len;
+        if (sat || nl < len) { s = next; continue; }   /* satisfied at level 0 or too long: skip */
+        int newlen = len, jl = -1;
+        for (int i = 0; i < len; i++) {
+            int l = lits[i], v = litval(l);
+            if (v > 0) { newlen = i; jl = l; break; }       /* implied true by earlier negations */
+            if (v < 0) continue;                             /* implied false: keep scanning */
+            dl++; assign(l ^ 1, dl, 0); cyc += 2;
+            if (propagate()) { newlen = i + 1; break; }
+        }
+        backtrack(0);
+        int nlen = newlen + (jl >= 0 ? 1 : 0);
+        if (nlen < len && nlen >= 2 && newlen >= 2) {
+            /* append shortened copy: lits[0..newlen-1] (+ jl) */
+            int an = freep + 2, need = (an + 2 + nlen + 1) & ~1;
+            if ((A >> 1) - (need >> 1) >= (n >> 1) + 8) {
+                for (int i = 0; i < newlen; i++) arena[an + 2 + i] = lits[i];
+                if (jl >= 0) arena[an + 2 + newlen] = jl;
+                arena[an + 1 + nlen] |= END;
+                arena[an - 2] = nlen < lbd ? nlen : lbd; arena[an - 1] = 1;
+                link_(an, arena[an + 2] & LITMASK, arena[an + 3] & LITMASK);
+                freep = need;
+                arena[s] = 63; arena[s + 1] = 0;           /* old clause: delete at next reduce */
+                viv_short++; viv_lits_saved += len - nlen;
+                cyc += 2 * nlen + 12;
+            }
+        } else if (newlen == 1 && jl < 0) {
+            assign(lits[0], 0, 0);                         /* learned unit */
+            viv_short++;
+        }
+        s = next;
+    }
+    viv_ptr = s;
+}
+
 static void reduce(int lvl) {
+    viv_ptr = 0;   /* compaction moves clauses: restart the vivification scan */
     reduces++;
     memset(heads, 0, sizeof(u32) * nheads);
     cyc += nheads;
@@ -365,6 +429,7 @@ static void reduce(int lvl) {
         while (!(arena[k] & END)) k++;
         int ln = (k - s + 2) & ~1;
         int keep = (lvl == 0 && used) || (lvl < 2 && lbd <= keep_lbd) || lvl == 3;
+        if (tier2 && lvl == 0) keep = (lbd <= keep_lbd) || (used && lbd <= 6);
         if (redpol && lvl == 0) {
             int good = lbd < T || (lbd == T && quota-- > 0);
             keep = (lbd <= keep_lbd) || good || (redpol == 2 && used);
@@ -391,6 +456,10 @@ int main(int argc, char **argv) {
     int reduce_first = argc > 6 ? atoi(argv[6]) : 2000;
     reduce_inc = argc > 7 ? atoi(argv[7]) : 300;
     keep_lbd = argc > 8 ? atoi(argv[8]) : 2;
+    if (getenv("KEEPLBD")) keep_lbd = atoi(getenv("KEEPLBD"));
+    vivn = getenv("VIVN") ? atoi(getenv("VIVN")) : 0;
+    tier2 = getenv("TIER2") ? atoi(getenv("TIER2")) : 0;
+    b3 = getenv("B3") ? atoi(getenv("B3")) : 0;
     SMAX = (1 << sb) - 1;
     target = getenv("TARGET") ? atoi(getenv("TARGET")) : 0;
     phase_init = getenv("PHASE") ? atoi(getenv("PHASE")) : 0;
@@ -507,7 +576,7 @@ int main(int argc, char **argv) {
             rlimit = lv * luby_unit;
             backtrack(0);
             if (target == 1) best_trail = 0;
-            if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int; emerg = 0; reduce(0);
+            if (conflicts >= next_reduce) { red_int += reduce_inc; next_reduce = conflicts + red_int * ((b3 && (i64)lstart * 4 > (i64)A * 3) ? 2 : 1); emerg = 0; reduce(0);
                 if (walk2) {
                     nred++;
                     char act = 'W';
@@ -518,7 +587,8 @@ int main(int argc, char **argv) {
                     else if (act == 'I') { for (int x = 1; x <= n; x++) phase[x] = 1; cyc += n; }
                     else if (act == 'B') { for (int x = 1; x <= n; x++) phase[x] = tgt[x]; cyc += n; best_trail = 0; }
                 }
-                if (walkpct) { walk((cyc - last_walk_cyc) * walkpct / 100); last_walk_cyc = cyc; } }
+                if (walkpct) { walk((cyc - last_walk_cyc) * walkpct / 100); last_walk_cyc = cyc; }
+                if (vivn) vivify(); }
             continue;
         }
         int v;
@@ -537,6 +607,7 @@ int main(int argc, char **argv) {
         dl++; decisions++;
         assign(2 * v + (1 - ((target && target != 9 && (!mode || stable)) ? tgt[v] : phase[v])), dl, 0);
     }
+    if (vivn) fprintf(stderr, "viv tried %lld shortened %lld lits_saved %lld\n", viv_tried, viv_short, viv_lits_saved);
     if (walkpct || walk2) fprintf(stderr, "walks %lld skipped %lld flips %lld\n", walks, walk_skipped, walkflips);
     if (sortbump) fprintf(stderr, "avg_na %.1f\n", (double)sum_na / (conflicts ? conflicts : 1));
     printf("%.*s,%s,%lld,%lld,%lld,%lld,%lld,%lld,%.1f\n", (int)(strlen(name) - 4), name, res, conflicts,

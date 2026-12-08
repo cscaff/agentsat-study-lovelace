@@ -274,3 +274,18 @@ After the organizers' reminder (don't idle while budget remains), the lead start
 - A: vivification of learned clauses at reduce.
 - B: reduce tiers/schedule (KEEP_LBD=3, tier-2 used LBD<=6, a longer reduce interval when the arena is full of originals).
 The C-model screen ends by 2026-12-08 22:00. An RTL port happens only if an idea passes, with a tagged build by 2026-12-09 06:00. Otherwise the final entry stays submission-10 (9645696).
+
+### Round 13 (hw): reduce tiers + vivification, C model, 1000 s, 24K arena, 75 MHz, all 70 instances
+Baseline (solved / PAR-2 at 2000 s): seed 0 19 / 1484, seed 1 19 / 1481, seed 2 20 / 1454.
+
+| Idea (cmodel env) | Seed 0 | Seed 1 | Seed 2 | Verdict |
+|---|---|---|---|---|
+| B1: KEEPLBD=3 | 16 / 1553.4 | 19 / 1475.5 | - | fail |
+| B2: TIER2=1 (keep lbd<=2, or used & lbd<=6) | 19 / 1469.3 | 20 / 1452.3 | 18 / 1510.3 | fail (3-seed avg 19.0 / 1477.3) |
+| A: VIVN=64 (vivify 64 learned clauses with lbd<=6 per periodic reduce) | 16 / 1557.6 | stopped | - | fail |
+
+- B3 (double the reduce interval when originals fill >75% of the arena) was not run: out of time and budget,
+  and it only affects the 172-type instances we don't solve.
+- Vivification soundness was checked: 600 random CNFs, SAT/UNSAT always matched minisat.
+  A first version had a bug: the scan pointer survived compaction. It was fixed before the 1000 s run.
+- Nothing passed, so RTL is unchanged.
