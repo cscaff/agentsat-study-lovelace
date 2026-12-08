@@ -335,3 +335,29 @@ Large run-to-run variance; one run fell below 75.
 - Adding x(i,j)=false for j>i makes CaDiCaL prove UNSAT in 1 conflict (tools/xor/symb.py). Without it, CaDiCaL fails at 2M conflicts.
 - Why it is sound: every non-row clause is negative, so a row can be reduced to one true var. The columns are interchangeable, so colours can be relabelled in order of first use.
 - The detection must establish both conditions exactly; otherwise the pass makes no claim. Commit due 2026-12-09 06:00.
+
+### Round 15 (hw): value-symmetry-breaking pre-pass for colouring grids (default on, SYM=True)
+Runs once after load, before VINIT. It can only add units. When the checks fail it makes no claim,
+writes nothing persistent, and the search is identical.
+Soundness: see the sym_units docstring in tools/model.py (also summarised in solver.py).
+- (a) Every non-row clause is a purely negative binary, so a model can keep exactly one true var per row.
+- (b) The clause set is invariant under the cyclic column shift, so every column has the same edge set;
+  hence every column permutation is a symmetry. Relabelling colours by first use gives a model where
+  row i uses colour <= i, so x(i, j) = false for j > i keeps satisfiability.
+Checks (identical in model.py, cmodel.c and the RTL states SY0..SU1):
+- no load-time units;
+- rows (all-positive clauses) have equal length C >= 3, are disjoint, and cover 1..n;
+- every other clause is a negative binary with the same column and different rows;
+- each binary (a, b) has its shifted twin (column+1 mod C) in the watch list of -a', within <= 2^24 steps.
+Tables: stamp = row base (r*C), vprev = column, vnext[r*C + c] = var.
+Units are put on the trail in order i = 0.., j = i+1..C-1.
+Validation:
+- tools/fuzz_sym.py: 5000 random grids (C = 3..8) vs pysat, all agree.
+  Near misses (missing edge, mixed clause, same-row binary, duplicate row) never claim.
+- tests/test_sym.py plus 80 more RTL-sim instances: HW = model = pysat, including conflict counts.
+- Full pytest suite passes. RTL sim of MRB0-068: UNSAT in 349K cycles.
+- C model, 65 MHz, 1000 s, seed 0: 28 solved / PAR-2 1230.9 (R14: 24 / 1345.2).
+  The only changes are UNSAT on 068, 074, 076 and MRB1-7aaf.
+- Timing: the first build gave 65-73 MHz. Cause: a conditional arena address in SA3 that depended on
+  stamp data. After the fix, SoC pnr at the 65 target, 4 runs: 76.1 / 77.9 / 76.8 / 73.2 MHz.
+- Resources (SoC subtracted): ~13.1k LUT, 3.3k FF, 68 BRAM, 0 DSP.
