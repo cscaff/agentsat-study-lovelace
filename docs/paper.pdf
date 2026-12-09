@@ -87,7 +87,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
 endobj
 8 0 obj
-<< /Length 4012 >>
+<< /Length 3999 >>
 stream
 BT
 11.5 TL
@@ -119,7 +119,21 @@ BT
 /F1 9 Tf (    since) Tj T*
 /F1 9 Tf (    all other clauses are negative a row may keep a single true variable. So the units) Tj T*
 /F1 9 Tf (    x\(i,j\) = false for j > i preserve satisfiability. If any check fails, nothing is added.) Tj T*
-/F1 9 Tf (  - Both passes were fuzzed against pysat \(over 12,000 random systems and grids, including) Tj T*
+/F1 9 Tf (  - *Row-symmetry breaking.* If the column check fails, a second mode checks that the rows) Tj T*
+/F1 9 Tf (    are) Tj T*
+/F1 9 Tf (    interchangeable: every binary has its image under the swap of rows 0 and 1 and under the) Tj T*
+/F1 9 Tf (    row) Tj T*
+/F1 9 Tf (    cycle \(these two generate all row permutations\), each column holds at most one true) Tj T*
+/F1 9 Tf (    variable) Tj T*
+/F1 9 Tf (    \(binaries on rows 0 and 1 in every column, and hence by symmetry on all row pairs\), and) Tj T*
+/F1 9 Tf (    all) Tj T*
+/F1 9 Tf (    other clauses are negative binaries. Then every solution can be permuted so that the) Tj T*
+/F1 9 Tf (    true) Tj T*
+/F1 9 Tf (    columns of the rows increase, and the units x\(i,c\) = false for c < i or c > C-R+i) Tj T*
+/F1 9 Tf (    preserve) Tj T*
+/F1 9 Tf (    satisfiability. This turns pigeonhole-like formulas, which are hard for CDCL, into easy) Tj T*
+/F1 9 Tf (    ones.) Tj T*
+/F1 9 Tf (  - All passes were fuzzed against pysat \(over 15,000 random systems and grids, including) Tj T*
 /F1 9 Tf (    near) Tj T*
 /F1 9 Tf (    misses that must not trigger\) and matched across RTL, Python model and C model.) Tj T*
 /F1 9 Tf (- **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state,) Tj T*
@@ -131,12 +145,25 @@ BT
 /F1 9 Tf (  from) Tj T*
 /F1 9 Tf (  66.7 to 82.3 MHz between place-and-route runs at a 75 MHz target, so the final clock is 65) Tj T*
 /F1 9 Tf (  MHz) Tj T*
-/F1 9 Tf (  \(runs at that target: 71-78 MHz\). Resources \(SoC baseline subtracted\): about 14.0k LUT,) Tj T*
+/F1 9 Tf (  \(runs at that target: 71-78 MHz\). Resources \(SoC baseline subtracted\): about 14.6k LUT,) Tj T*
 /F1 9 Tf (  3.5k FF,) Tj T*
 /F1 9 Tf (  68 BRAM, 0 DSP.) Tj T*
 /F1 9 Tf () Tj T*
 /F2 9 Tf (2. The method) Tj T*
 /F1 9 Tf () Tj T*
+/F1 8 Tf (page 2 of 5) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 3954 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F2 9 Tf (2.1 Roles and cost control) Tj T*
 /F1 9 Tf (- **Lead agent.** Owns reference data, the experiment queue, submissions, the logs, and all) Tj T*
 /F1 9 Tf (  accept/reject decisions.) Tj T*
@@ -148,22 +175,9 @@ BT
 /F1 9 Tf (  polled about once an hour, and long simulations ran in the background without the agent) Tj T*
 /F1 9 Tf (  polling) Tj T*
 /F1 9 Tf (  them.) Tj T*
-/F1 9 Tf (- **Spend.** About $205 up to the first design freeze; the three pre-pass rounds cost about) Tj T*
-/F1 9 Tf (  $80 more. The early unconstrained) Tj T*
+/F1 9 Tf (- **Spend.** About $205 up to the first design freeze; the four pre-pass rounds cost about) Tj T*
+/F1 9 Tf (  $100 more. The early unconstrained) Tj T*
 /F1 9 Tf (  phase ran at about $5/h; after capping, the average was about $3/h.) Tj T*
-/F1 8 Tf (page 2 of 5) Tj
-ET
-endstream
-endobj
-9 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
-endobj
-10 0 obj
-<< /Length 3882 >>
-stream
-BT
-11.5 TL
-54 738 Td
 /F1 9 Tf () Tj T*
 /F2 9 Tf (2.2 Model locking) Tj T*
 /F1 9 Tf (1. `tools/model.py` is a cycle-faithful Python model of the FSM's algorithm. The tests) Tj T*
@@ -209,6 +223,19 @@ BT
 /F1 9 Tf (   the 48) Tj T*
 /F1 9 Tf (   instances that fit. On the board, submissions 5-7 went from 13 to 16 solved.) Tj T*
 /F1 9 Tf (2. **Fmax is a routing problem.** Adding the walk dropped Fmax from about 85 to about 65 MHz) Tj T*
+/F1 8 Tf (page 3 of 5) Tj
+ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 4025 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F1 9 Tf (because) Tj T*
 /F1 9 Tf (   of BRAM-data-to-BRAM-address paths. Registering every arena address restored about 85 MHz) Tj T*
 /F1 9 Tf (   for) Tj T*
@@ -223,19 +250,6 @@ BT
 /F1 9 Tf (   the same) Tj T*
 /F1 9 Tf (   change is a robust +3.6 solved \(19.3 vs 15.7\) and -5.8% PAR-2, so we kept it for the) Tj T*
 /F1 9 Tf (   final. A) Tj T*
-/F1 8 Tf (page 3 of 5) Tj
-ET
-endstream
-endobj
-11 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
-endobj
-12 0 obj
-<< /Length 3834 >>
-stream
-BT
-11.5 TL
-54 738 Td
 /F1 9 Tf (   single board run is a sample, not a measurement.) Tj T*
 /F1 9 Tf (4. **The tuning optimum is flat.** Round 11 tried three ideas at 1000 s: an earlier mode) Tj T*
 /F1 9 Tf (switch,) Tj T*
@@ -271,14 +285,29 @@ BT
 /F1 9 Tf (| + XOR/Gaussian elimination pre-pass | 19 -> 24 | 1000 s, 70 instances |) Tj T*
 /F1 9 Tf (| + value-symmetry-breaking pre-pass | 24 -> 28 | 1000 s, 70 instances |) Tj T*
 /F1 9 Tf (| + exactly-one rows in the XOR pass | 28 -> 29 | 1000 s, 70 instances |) Tj T*
+/F1 9 Tf (| + row-symmetry-breaking mode | 29 -> 30 | 1000 s, 70 instances |) Tj T*
 /F1 9 Tf (| + XOR pre-pass, 65 MHz \(submission-11\) | 15 -> 20 | board, 200 s |) Tj T*
 /F1 9 Tf (| + symmetry pre-pass \(submission-12\) | 20 -> 24 | board, 200 s |) Tj T*
+/F1 9 Tf (| + exactly-one rows \(submission-13\) | 24 -> 25 | board, 200 s |) Tj T*
 /F1 9 Tf () Tj T*
 /F1 9 Tf (Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive) Tj T*
 /F1 9 Tf (minimization) Tj T*
 /F1 9 Tf (with restart blocking; CaDiCaL-like rephase cycles; target phases; dense 3-literals-per-word) Tj T*
 /F1 9 Tf (layout.) Tj T*
 /F1 9 Tf () Tj T*
+/F1 8 Tf (page 4 of 5) Tj
+ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 1922 >>
+stream
+BT
+11.5 TL
+54 738 Td
 /F1 9 Tf (We did not ablate the *agent method* itself, for example a run without model locking, so we) Tj T*
 /F1 9 Tf (make no) Tj T*
 /F1 9 Tf (quantitative claim about it. On the board, all public-set entries returned no wrong answer.) Tj T*
@@ -295,19 +324,6 @@ BT
 /F1 9 Tf () Tj T*
 /F2 9 Tf (6. Reproducibility) Tj T*
 /F1 9 Tf () Tj T*
-/F1 8 Tf (page 4 of 5) Tj
-ET
-endstream
-endobj
-13 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
-endobj
-14 0 obj
-<< /Length 1061 >>
-stream
-BT
-11.5 TL
-54 738 Td
 /F1 9 Tf (- **Repository contents.** The repository is public. It holds the full RTL, both models,) Tj T*
 /F1 9 Tf (  tests,) Tj T*
 /F1 9 Tf (  fuzzers, reference-solver scripts and results \(`tools/reference_all.csv`\), and working) Tj T*
@@ -322,7 +338,7 @@ BT
 /F1 9 Tf (  - Model tokens: about $205 up to the design freeze \(API-price accounting from the study) Tj T*
 /F1 9 Tf (    budget\).) Tj T*
 /F1 9 Tf (  - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.) Tj T*
-/F1 9 Tf (  - Boards: 13 public-set entries of about 1-2 board-hours each on the competition runner.) Tj T*
+/F1 9 Tf (  - Boards: 14 public-set entries of about 1-2 board-hours each on the competition runner.) Tj T*
 /F1 8 Tf (page 5 of 5) Tj
 ET
 endstream
@@ -338,14 +354,14 @@ xref
 0000000418 00000 n 
 0000004190 00000 n 
 0000004326 00000 n 
-0000008390 00000 n 
-0000008527 00000 n 
-0000012462 00000 n 
-0000012600 00000 n 
-0000016487 00000 n 
-0000016625 00000 n 
+0000008377 00000 n 
+0000008514 00000 n 
+0000012521 00000 n 
+0000012659 00000 n 
+0000016737 00000 n 
+0000016875 00000 n 
 trailer
 << /Size 15 /Root 1 0 R >>
 startxref
-17739
+18850
 %%EOF

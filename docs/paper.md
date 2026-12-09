@@ -54,14 +54,21 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
     column-shifted twin. Under those conditions every column permutation is a symmetry, and since
     all other clauses are negative a row may keep a single true variable. So the units
     x(i,j) = false for j > i preserve satisfiability. If any check fails, nothing is added.
-  - Both passes were fuzzed against pysat (over 12,000 random systems and grids, including near
+  - *Row-symmetry breaking.* If the column check fails, a second mode checks that the rows are
+    interchangeable: every binary has its image under the swap of rows 0 and 1 and under the row
+    cycle (these two generate all row permutations), each column holds at most one true variable
+    (binaries on rows 0 and 1 in every column, and hence by symmetry on all row pairs), and all
+    other clauses are negative binaries. Then every solution can be permuted so that the true
+    columns of the rows increase, and the units x(i,c) = false for c < i or c > C-R+i preserve
+    satisfiability. This turns pigeonhole-like formulas, which are hard for CDCL, into easy ones.
+  - All passes were fuzzed against pysat (over 15,000 random systems and grids, including near
     misses that must not trigger) and matched across RTL, Python model and C model.
 - **Determinism.** Every RNG is reseeded at START and on abort, and abort clears all state, so
   cycle counts are identical on re-solve. This is checked by tests.
 - **Timing.** Every arena read address comes from a register (a PCA/PCB/PCC pipeline in BCP). This
   change alone moved Fmax from about 65 to about 80–85 MHz. With the pre-passes, Fmax varied from
   66.7 to 82.3 MHz between place-and-route runs at a 75 MHz target, so the final clock is 65 MHz
-  (runs at that target: 71–78 MHz). Resources (SoC baseline subtracted): about 14.0k LUT, 3.5k FF,
+  (runs at that target: 71–78 MHz). Resources (SoC baseline subtracted): about 14.6k LUT, 3.5k FF,
   68 BRAM, 0 DSP.
 
 ## 2. The method
@@ -74,7 +81,7 @@ A single sequential finite-state machine in Amaranth (`solver.py`, about 1400 li
   rule written down before any result existed. Between rounds the hardware agent was idle. The lead
   polled about once an hour, and long simulations ran in the background without the agent polling
   them.
-- **Spend.** About $205 up to the first design freeze; the three pre-pass rounds cost about $80 more. The early unconstrained
+- **Spend.** About $205 up to the first design freeze; the four pre-pass rounds cost about $100 more. The early unconstrained
   phase ran at about $5/h; after capping, the average was about $3/h.
 
 ### 2.2 Model locking
@@ -141,8 +148,10 @@ Any divergence between RTL and model is a bug and is found mechanically.
 | + XOR/Gaussian elimination pre-pass | 19 → 24 | 1000 s, 70 instances |
 | + value-symmetry-breaking pre-pass | 24 → 28 | 1000 s, 70 instances |
 | + exactly-one rows in the XOR pass | 28 → 29 | 1000 s, 70 instances |
+| + row-symmetry-breaking mode | 29 → 30 | 1000 s, 70 instances |
 | + XOR pre-pass, 65 MHz (submission-11) | 15 → 20 | board, 200 s |
 | + symmetry pre-pass (submission-12) | 20 → 24 | board, 200 s |
+| + exactly-one rows (submission-13) | 24 → 25 | board, 200 s |
 
 Negative results: VSIDS heap; keeping the better LBD half on reduce; glucose recursive minimization
 with restart blocking; CaDiCaL-like rephase cycles; target phases; dense 3-literals-per-word layout.
@@ -168,4 +177,4 @@ and an Fmax margin rule when the toolchain allows timing failures.
 - **Costs.**
   - Model tokens: about $205 up to the design freeze (API-price accounting from the study budget).
   - Builds: local `mrg synth` / `mrg pnr` runs, about 6 minutes each.
-  - Boards: 13 public-set entries of about 1–2 board-hours each on the competition runner.
+  - Boards: 14 public-set entries of about 1–2 board-hours each on the competition runner.
