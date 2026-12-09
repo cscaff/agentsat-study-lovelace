@@ -425,3 +425,5 @@ Validation:
 - C model, 65 MHz, 1000 s, seed 0: 30 solved / PAR-2 1173.8 (R16: 29 / 1202.3). Only change: 023 UNSAT.
 - SoC pnr at the 65 target, 4 runs: 73.9 / 77.9 / 76.3 / 74.8 MHz.
   Resources (SoC subtracted): ~14.6k LUT, 3.5k FF, 68 BRAM.
+
+- 2026-12-09 03:45 UTC lead decision: submission-14 (457dcfd) is the FINAL ENTRY: 26/70 solved, score 288.91, 0 wrong, MRB0-023 UNSAT on the board with the model's conflict count. Leaderboard: Shannon 259.743/32, Turing 267.012/32. Closing the gap needs about 6 more solves; the remaining unsolved families were already surveyed and have no cheap exact pass (see the R17 analysis above). With ~$125 left and 12 h to go, no new solver round: the risk of a wrong UNSAT in the final round outweighs any expected gain. Monitoring only until the deadline.
