@@ -398,3 +398,30 @@ BUG FOUND + FIXED: xmode/eomode were not cleared on abort.
 - Unit-only row-symmetry breaking: x(i,c)=false for c<i or c>C-R+i. It is valid when rows are interchangeable (images under swap(0,1) and the row cycle exist), there is column AMO, and all non-row clauses are negative binaries.
 - The exact check (tools/xor/rowsym.py) fires only on MRB0-023 and 169. cmodel20 with the units proves 023 UNSAT in 1506 conflicts; 169 still times out. Expected effect: +1 public.
 - Commit due 2026-12-09 05:00; otherwise submission-13 stays final.
+
+### Round 17 (hw): row-symmetry mode of the symmetry pre-pass
+Same pass A as R15, but rows only need C >= 2.
+Column mode (R15) is tried first when C >= 3. If its structural checks or twin lookups fail, row mode runs.
+An effort-cap hit anywhere means no claim.
+Row mode checks:
+- R >= 2.
+- Every binary's images under the row swap 0<->1 and the row cycle r -> r+1 mod R exist
+  (looked up in the watch list; one shared step cap).
+- Column AMO: (-x(0,c) v -x(1,c)) exists for every c.
+If all pass, add units -x(i,c) for c < i or c > C-R+i (order: i, then c).
+Soundness (also in model.py sym_units):
+- All non-row clauses are negative, so each row can be reduced to one true var.
+- Column AMO + row symmetry make the columns distinct.
+- The swap and the cycle generate S_R, so rows can be permuted to increasing columns: i <= col(i) <= C-R+i.
+RTL states RM0..RU1 reuse the R15 lookup states SB6..SB9 (sy_mode 0/1/2).
+Validation:
+- tools/fuzz_rowsym.py: 3000 instances vs pysat, all agree; near misses never claim.
+  Covers R > C, SAT/UNSAT, symmetric forbidden pairs, and near misses (missing binary, asymmetric
+  extra binary, ternary).
+- fuzz_sym (column mode) is still OK.
+- tests/test_rowsym.py + 60 extra sim instances: HW = model = pysat. Full pytest suite passes (15).
+- RTL sim of MRB0-023: the pre-pass leaves 90 units on the trail at cycle 353K, equal to the model.
+  The full solve (5.7M cycles) was too slow to simulate.
+- C model, 65 MHz, 1000 s, seed 0: 30 solved / PAR-2 1173.8 (R16: 29 / 1202.3). Only change: 023 UNSAT.
+- SoC pnr at the 65 target, 4 runs: 73.9 / 77.9 / 76.3 / 74.8 MHz.
+  Resources (SoC subtracted): ~14.6k LUT, 3.5k FF, 68 BRAM.
